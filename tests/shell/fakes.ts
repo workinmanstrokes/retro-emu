@@ -1,5 +1,5 @@
 // Test doubles for the shell: a manual clock, an audio sink that drains with it, and a scripted core.
-import type { Core, Frame, Halt, LoadResult } from '../../src/core/core';
+import type { Core, Debug, Frame, Halt, LoadResult } from '../../src/core/core';
 import type { AudioOut } from '../../src/shell/audio';
 
 export class Clock { t = 0; now = (): number => this.t; }
@@ -38,6 +38,7 @@ export class FakeCore implements Core {
   frames = 0;
   halt: Halt | null = null;
   throwOnFrame = false;
+  debug?: Debug;
   sampleValue = 0.25;
   constructor(public samplesPerFrame = 800) {}
   load(): LoadResult { return { ok: true, title: 'x', detail: '' }; }

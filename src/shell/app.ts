@@ -5,6 +5,7 @@ import { createAudio } from './audio';
 import { GamepadInput } from './input-gamepad';
 import { InputHub } from './input';
 import { mountTouchPad } from './input-touch';
+import { createDebugPanel, type DebugPanel } from './debug/panel';
 import { createMenu } from './menu';
 import { createRomPicker } from './rom-picker';
 import { Scheduler } from './scheduler';
@@ -67,7 +68,9 @@ export async function boot(root: HTMLElement): Promise<void> {
     noticeTimer = window.setTimeout(() => toast.classList.remove('show'), n.kind === 'info' ? 2500 : 6000);
   };
 
+  let panel: DebugPanel | null = null; // built below, once the scheduler it pauses exists
   const scheduler = new Scheduler(core, audio, now, {
+    onBreak: (kind, value) => panel?.onBreak(kind, value),
     beforeTick: () => pads.poll(),
     onVideo: () => video.draw(core.frame()),
     onFrame: (ms, ran) => {
@@ -99,16 +102,22 @@ export async function boot(root: HTMLElement): Promise<void> {
     reset: (hard) => { fatal.hidden = true; session.reset(hard); },
     toggleStats: () => { statsOn = !statsOn; statsBox.hidden = !statsOn; return statsOn; },
     debugAvailable: () => !!core.debug,
-    toggleDebug: () => notify({ kind: 'info', text: 'The debug panel is not built yet.' }),
+    toggleDebug: () => panel?.toggle(),
   });
   bar.append(menu.button);
   root.append(menu.panel);
+  if (core.debug) {
+    panel = createDebugPanel({ debug: core.debug, pace: scheduler, notify, redraw: () => video.draw(core.frame()) });
+    document.body.append(panel.el);
+  }
   fatalReset.addEventListener('click', () => { fatal.hidden = true; session.reset(true); });
   fatalOpen.addEventListener('click', picker.open);
   mountTouchPad(controls, hub);
 
-  addEventListener('keydown', (e) => { if (!e.repeat && hub.key(e.code, true)) e.preventDefault(); });
-  addEventListener('keyup', (e) => { if (hub.key(e.code, false)) e.preventDefault(); });
+  // Typing in a debug field must not press game buttons (nor have its keys swallowed).
+  const typing = (e: KeyboardEvent): boolean => e.target instanceof Element && e.target.closest('input, select, textarea') !== null;
+  addEventListener('keydown', (e) => { if (!typing(e) && !e.repeat && hub.key(e.code, true)) e.preventDefault(); });
+  addEventListener('keyup', (e) => { if (!typing(e) && hub.key(e.code, false)) e.preventDefault(); });
   addEventListener('blur', () => hub.releaseAll());
 
   // ---- lifecycle -----------------------------------------------------------------------------------
@@ -120,7 +129,7 @@ export async function boot(root: HTMLElement): Promise<void> {
   watchBattery(store, () => session.battery(), document, window);
   void holdScreenAwake();
 
-  (window as any).__retro = { stats: () => stats.snapshot(now()), core, scheduler, audio };
+  (window as any).__retro = { stats: () => stats.snapshot(now()), core, scheduler, audio, debug: panel };
   document.body.dataset.ready = '1';
 }
 

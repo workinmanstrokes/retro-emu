@@ -5,6 +5,7 @@ import { packState, unpackState } from '../core/state';
 import { Bus } from './bus';
 import { parseRom, type Cartridge } from './cartridge';
 import { Cpu6502 } from './cpu6502';
+import { NesDebug } from './debug';
 import { createMapper, mapperName, type Mapper } from './mappers/mapper';
 import { HEIGHT, WIDTH } from './ppu/ppu';
 
@@ -14,6 +15,8 @@ export class Nes implements Core {
   readonly bus = new Bus();
   readonly cpu = new Cpu6502(this.bus);
   readonly ppu = this.bus.ppu;
+  /** Breakpoints, stepping, trace and the memory, video and sound views. Costs nothing until a breakpoint or the trace is on. */
+  readonly debug: NesDebug = new NesDebug(this);
   /** Set when the CPU hit an undefined opcode; `runFrame` does nothing until the next reset or load. */
   private haltState: Halt | null = null;
   halted(): Halt | null { return this.haltState; }
@@ -73,6 +76,7 @@ export class Nes implements Core {
   runFrame(): void {
     if (!this.cart || this.haltState) return;
     this.ppu.frameReady = false;
+    if (this.debug.active()) return this.debug.runFrame();
     let pc = 0;
     try {
       while (!this.ppu.frameReady) {
@@ -80,15 +84,23 @@ export class Nes implements Core {
         this.cpu.step();
       }
     } catch (e) {
-      const opcode = this.bus.peek(pc);
-      const hex = (n: number, w: number): string => n.toString(16).toUpperCase().padStart(w, '0');
-      const undefinedOp = e instanceof Error && /Opcode/.test(e.message);
-      this.haltState = {
-        pc,
-        opcode,
-        message: undefinedOp ? `The game crashed the CPU: undefined opcode $${hex(opcode, 2)} at $${hex(pc, 4)}.` : `The emulator stopped: ${e instanceof Error ? e.message : String(e)}`,
-      };
+      this.stop(e, pc);
     }
+  }
+
+  /** A game is loaded and the CPU hasn't stopped. */
+  canRun(): boolean { return !!this.cart && !this.haltState; }
+
+  /** The CPU threw at `pc` (an undefined opcode, or a bug): remember why, so `runFrame` stops until reset. */
+  stop(e: unknown, pc: number): void {
+    const opcode = this.bus.peek(pc);
+    const hex = (n: number, w: number): string => n.toString(16).toUpperCase().padStart(w, '0');
+    const undefinedOp = e instanceof Error && /Opcode/.test(e.message);
+    this.haltState = {
+      pc,
+      opcode,
+      message: undefinedOp ? `The game crashed the CPU: undefined opcode $${hex(opcode, 2)} at $${hex(pc, 4)}.` : `The emulator stopped: ${e instanceof Error ? e.message : String(e)}`,
+    };
   }
 
   frame(): Frame { return this.screen; } // the PPU's framebuffer, drawn in place

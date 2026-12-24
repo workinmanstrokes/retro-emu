@@ -78,7 +78,7 @@ export function createMenu(a: MenuActions): { button: HTMLButtonElement; panel: 
     }
     for (const r of list) recent.append(row(r.name, () => a.openRecent(r.id)));
     debug.disabled = !a.debugAvailable();
-    debug.title = debug.disabled ? 'The debug panel arrives with a later update.' : '';
+    debug.title = debug.disabled ? 'This system has no debug panel.' : '';
   }
 
   button.addEventListener('click', () => {

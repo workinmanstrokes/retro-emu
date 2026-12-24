@@ -2,12 +2,12 @@
 // instruction runs:
 //   C000  4C F5 C5  JMP $C5F5                       A:00 X:00 Y:00 P:24 SP:FD PPU:  0, 21 CYC:7
 // Memory operands are annotated with the effective address and the value there
-// (`LDA ($89),Y = 0300 @ 0300 = 89`), unofficial opcodes get a `*`, and ISC is
-// spelled ISB, all as in the log. `read` must not have side effects.
+// (`LDA ($89),Y = 0300 @ 0300 = 89`), unofficial opcodes get a `*`, and the
+// names come from DISPLAY_NAME (ISC is spelled ISB), all as in the log. `read` must not have side effects.
 // src: tests/roms/cache/nes-test-roms/other/nestest.log (the format itself),
 //      https://www.qmtpro.com/~nes/misc/nestest.txt
 import type { Cpu6502 } from './cpu6502';
-import { Mode, OPCODES } from './cpu-tables';
+import { DISPLAY_NAME, Mode, OPCODES } from './cpu-tables';
 import { modeLength, operandText } from './disasm6502';
 
 const hex2 = (n: number) => n.toString(16).toUpperCase().padStart(2, '0');
@@ -56,7 +56,7 @@ export function traceLine(cpu: Cpu6502, read: (a: number) => number, ppuDot?: { 
   let asm: string;
   if (!info) asm = ` .byte $${hex2(opcode)}`;
   else {
-    const name = info.mnemonic === 'ISC' ? 'ISB' : info.mnemonic;
+    const name = DISPLAY_NAME[info.mnemonic]; // the same table the disassembler reads
     const operand = operandText(mode, lo, hi, (pc + len) & 0xffff);
     asm = (info.official ? ' ' : '*') + name + (operand ? ` ${operand}` : '') + annotation(mode, info.mnemonic, lo, hi, cpu, read);
   }

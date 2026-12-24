@@ -1,7 +1,7 @@
 // DMC sample channel ($4010-$4013). src: https://www.nesdev.org/wiki/APU_DMC, docs/hardware/nes/apu.md §7
 // The channel only raises a DMA request; the bus runs the stall (halt, dummy, alignment, fetch) and calls `fetch`.
 import type { ApuTiming } from '../../core/region';
-import type { StateReader, StateWriter } from './common';
+import type { ChannelView, StateReader, StateWriter } from './common';
 
 export class Dmc {
   irqFlag = false;
@@ -117,6 +117,11 @@ export class Dmc {
   /** Reset acts like a $4015 write of $00. */
   softReset(): void {
     this.setEnabled(false);
+  }
+
+  /** The shape is the 7-bit output level as a flat line. */
+  view(): ChannelView {
+    return { name: 'dmc', wave: new Float32Array(32).fill(this.level / 127), state: { enabled: +this.active, level: this.level, rate: this.period, loop: +this.loop, irq: +this.irqFlag, address: this.addr, left: this.bytesLeft, sampleAddress: this.sampleAddr, sampleLength: this.sampleLen } };
   }
 
   save(w: StateWriter): void {

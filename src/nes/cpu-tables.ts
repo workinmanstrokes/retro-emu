@@ -128,6 +128,13 @@ const UNOFFICIAL: [number, OpName, ModeName][] = [
   [0x8b, 'XAA', 'IMM'], [0x93, 'AHX', 'IZY'], [0x9f, 'AHX', 'ABY'], [0x9b, 'TAS', 'ABY'],
 ];
 
+/** The one place that spells a mnemonic for people: the disassembler, the trace and the debug panel all read it.
+ * Only ISC differs from the table name: nestest.log (and most assemblers' unofficial-opcode lists) call it ISB.
+ * src: https://www.nesdev.org/wiki/CPU_unofficial_opcodes, tests/roms/cache/nes-test-roms/other/nestest.log */
+export const DISPLAY_NAME: Record<OpName, string> = Object.fromEntries(
+  (Object.keys(Op) as OpName[]).map((n) => [n, n === 'ISC' ? 'ISB' : n]),
+) as Record<OpName, string>;
+
 /** Per-opcode info for the disassembler and tests; undefined = not defined yet. */
 export const OPCODES: (OpcodeInfo | undefined)[] = new Array(256).fill(undefined);
 /** Hot-path lookups used by the interpreter. */

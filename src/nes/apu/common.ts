@@ -42,6 +42,9 @@ export class Envelope {
   load(r: StateReader): void { this.loop = r.b(); this.constant = r.b(); this.volume = r.i(); this.start = r.b(); this.divider = r.i(); this.decay = r.i(); }
 }
 
+/** What the debug panel shows for one channel: named numbers (hz is the pitch) and one cycle of its shape (0-1). */
+export interface ChannelView { name: string; state: Record<string, number>; wave: Float32Array }
+
 export const NEVER = 0x7fffffff; // "no event ahead" for the quiet-cycle lookahead
 
 /** Save states are flat lists of 32-bit integers; every chip writes a fixed number of them. */

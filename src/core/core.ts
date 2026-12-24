@@ -28,18 +28,24 @@ export interface Core {
 
 export interface CpuView { name: string; regs: Record<string, number>; flags: string; cycles: number }
 
+export type BreakKind = 'exec' | 'read' | 'write' | 'scanline';
+export interface DisasmRow { addr: number; bytes: number[]; text: string; unofficial?: true }
+
 export interface Debug {
   cpus(): CpuView[];
-  disassemble(cpu: string, addr: number, count: number): { addr: number; bytes: number[]; text: string }[];
+  disassemble(cpu: string, addr: number, count: number): DisasmRow[];
   step(): void;
   stepFrame(): void;
-  setBreakpoints(bps: { kind: 'exec' | 'read' | 'write' | 'scanline'; value: number }[]): void;
+  setBreakpoints(bps: { kind: BreakKind; value: number }[]): void;
   hitBreakpoint(): boolean; // runFrame stops early when true
+  /** What the last stop was for; null when the last run was not stopped by a breakpoint. */
+  lastBreak(): { kind: BreakKind; value: number } | null;
   memorySpaces(): string[];
   readMemory(space: string, addr: number, len: number): Uint8Array;
   writeMemory(space: string, addr: number, bytes: Uint8Array): void;
   video(): Record<string, Frame>; // e.g. 'patterns', 'nametables', 'sprites', 'palette'
   audio(): { name: string; state: Record<string, number>; wave: Float32Array }[];
   trace(on: boolean): void;
+  tracing(): boolean;
   traceLines(): string[];
 }

@@ -2,7 +2,7 @@
 // TARGET_FRAMES of sound, so the game follows the audio clock (no drift, no crackle). At most
 // MAX_FRAMES_PER_TICK (3 only when the queue is nearly empty) run per animation tick, so a stall or a pause can never turn into a burst of catch-up
 // frames. Allocation-free per tick: the drain buffer is reused.
-import type { Core } from '../core/core';
+import type { BreakKind, Core } from '../core/core';
 import { REGIONS } from '../core/region';
 import type { AudioOut } from './audio';
 
@@ -21,6 +21,8 @@ export interface SchedulerHooks {
   onVideo?(): void;
   /** After every tick: work time in ms (emulation + drawing) and the number of frames run. */
   onFrame?(ms: number, ran: number): void;
+  /** The debugger stopped the frame on a breakpoint. The scheduler has already paused itself. */
+  onBreak?(kind: BreakKind, value: number): void;
   /** The core threw or halted. The scheduler has already paused itself. */
   onError?(message: string): void;
   raf?: (cb: () => void) => number;
@@ -88,6 +90,13 @@ export class Scheduler {
         this.pushAudio();
         const halt = this.core.halted();
         if (halt) { this.fail(halt.message); break; }
+        const dbg = this.core.debug;
+        if (dbg !== undefined && dbg.hitBreakpoint()) { // a breakpoint stops the game where it stands
+          const stop = dbg.lastBreak();
+          this.pause();
+          if (stop) this.hooks.onBreak?.(stop.kind, stop.value);
+          break;
+        }
       }
       if (ran > 0) this.hooks.onVideo?.();
     } catch (e) {

@@ -1,5 +1,5 @@
 // Triangle channel ($4008-$400B). src: https://www.nesdev.org/wiki/APU_Triangle, docs/hardware/nes/apu.md §5
-import { LENGTHS, NEVER, type StateReader, type StateWriter } from './common';
+import { type ChannelView, LENGTHS, NEVER, type StateReader, type StateWriter } from './common';
 
 // 32-step sequence 15..0, 0..15 (4-bit output)
 const SEQ = new Uint8Array(32);
@@ -60,6 +60,13 @@ export class Triangle {
 
   clockHalf(): void { if (this.length > 0 && !this.control) this.length--; }
 
+
+  /** src: https://www.nesdev.org/wiki/APU_Triangle (f = fCPU / (32 * (t + 1))) */
+  view(cpuHz: number): ChannelView {
+    const wave = new Float32Array(32);
+    for (let i = 0; i < 32; i++) wave[i] = SEQ[i] / 15;
+    return { name: 'triangle', wave, state: { enabled: +this.enabled, length: this.length, period: this.period, hz: cpuHz / (32 * (this.period + 1)), linear: this.linear, step: this.seq } };
+  }
 
   save(w: StateWriter): void {
     w.i(this.length); w.b(this.enabled); w.b(this.control); w.i(this.linearReload); w.i(this.linear); w.b(this.reload);

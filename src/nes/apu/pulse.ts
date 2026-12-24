@@ -1,5 +1,5 @@
 // Pulse channels ($4000-$4007). src: https://www.nesdev.org/wiki/APU_Pulse, docs/hardware/nes/apu.md §4
-import { Envelope, LENGTHS, NEVER, type StateReader, type StateWriter } from './common';
+import { type ChannelView, Envelope, LENGTHS, NEVER, type StateReader, type StateWriter } from './common';
 
 // Duty waveforms stepped 0..7. src: https://www.nesdev.org/wiki/APU_Pulse (duty table, "0 1 0 0 0 0 0 0" etc.)
 const DUTY = [
@@ -101,6 +101,15 @@ export class Pulse {
 
   private refresh(): void {
     this.output = this.length === 0 || DUTY[(this.duty << 3) | this.seq] === 0 || this.mute ? 0 : this.env.out();
+  }
+
+  /** Read-only snapshot for the debug panel; the shape is the duty pattern at the current volume.
+   * src: https://www.nesdev.org/wiki/APU_Pulse (f = fCPU / (16 * (t + 1))) */
+  view(name: string, cpuHz: number): ChannelView {
+    const volume = this.env.out();
+    const wave = new Float32Array(32);
+    for (let i = 0; i < 32; i++) wave[i] = DUTY[(this.duty << 3) | (i >> 2)] ? volume / 15 : 0;
+    return { name, wave, state: { enabled: +this.enabled, length: this.length, period: this.period, hz: cpuHz / (16 * (this.period + 1)), duty: this.duty, volume, constant: +this.env.constant, muted: +this.mute, sweepShift: this.sweepShift } };
   }
 
   save(w: StateWriter): void {

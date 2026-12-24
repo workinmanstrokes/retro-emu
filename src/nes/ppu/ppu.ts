@@ -321,6 +321,14 @@ export class Ppu implements FetchBus {
     return this.palette[paletteIndex(addr)];
   }
 
+  /** Side-effect-free PPU bus write, for the debugger's memory editor (no address register, no A12 watcher). */
+  poke(addr: number, v: number): void {
+    addr &= 0x3fff;
+    if (addr < 0x2000) this.mapper.ppuWrite(addr, v);
+    else if (addr < 0x3f00) this.vram[this.nameIndex(addr)] = v;
+    else this.palette[paletteIndex(addr)] = v & 0x3f;
+  }
+
   /** Four logical nametables onto console VRAM. src: memory-map.md §3 (vertical = [0,1,0,1], horizontal = [0,0,1,1]) */
   private nameIndex(addr: number): number {
     return (NAMETABLE_BANK[this.mapper.mirroring()][(addr >> 10) & 3] << 10) | (addr & 0x3ff);

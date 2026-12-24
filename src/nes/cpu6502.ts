@@ -33,7 +33,15 @@ export class Cpu6502 {
   private poll = false; // interrupt wanted, sampled at the end of the latest cycle
   private prevPoll = false; // the same, one cycle earlier
 
-  constructor(private readonly bus: CpuBus) {}
+  constructor(private bus: CpuBus) {}
+
+  /** Puts another bus between the CPU and the machine (the debugger watches reads and writes this way, so the
+   * normal path pays nothing for it); returns the one it replaced. */
+  swapBus(bus: CpuBus): CpuBus {
+    const old = this.bus;
+    this.bus = bus;
+    return old;
+  }
 
   // ---- bus access: one call = one CPU cycle --------------------------------
   // Interrupt lines are sampled after every cycle; an instruction acts on the

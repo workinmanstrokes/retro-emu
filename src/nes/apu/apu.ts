@@ -5,7 +5,7 @@
 // DMC DMA: the channel only raises `dmcDmaPending`; the bus owns the stall (it halts the CPU on a read cycle,
 // idles, aligns to a get cycle) and then calls `dmcFetch()`. src: docs/hardware/nes/memory-map.md §5.
 import type { RegionTiming } from '../../core/region';
-import { StateReader, StateWriter } from './common';
+import { type ChannelView, StateReader, StateWriter } from './common';
 import { Dmc } from './dmc';
 import { FrameCounter, HALF } from './frame-counter';
 import { PULSE_TABLE, Resampler, TND_TABLE } from './mixer';
@@ -23,6 +23,7 @@ export class Apu {
   private readonly noise: Noise;
   private readonly dmc: Dmc;
   private readonly out: Resampler;
+  private readonly cpuHz: number;
   private oddCycle = false; // pulse timers run every other CPU cycle
   /** Off in tests that check the skipping against the plain cycle-by-cycle result. */
   lookahead = true;
@@ -36,6 +37,7 @@ export class Apu {
     this.noise = new Noise(region.apu.noisePeriods);
     this.dmc = new Dmc(region.apu.dmcPeriods, dmcRead);
     this.out = new Resampler(region.cpuHz);
+    this.cpuHz = region.cpuHz;
   }
 
   /** The DMC wants a byte: the bus must stall the CPU and call `dmcFetch()` on a get cycle. */
@@ -132,6 +134,12 @@ export class Apu {
       this.dmc.setEnabled((v & 16) !== 0);
     } else if (a === 0x4017) this.frame.write(v, onGetCycle);
     this.updateIrq();
+  }
+
+  /** Debug panel snapshot of the five channels. Only catches the timers up (no register is read), so it can't change the sound. */
+  channelViews(): ChannelView[] {
+    this.sync();
+    return [this.p1.view('pulse1', this.cpuHz), this.p2.view('pulse2', this.cpuHz), this.tri.view(this.cpuHz), this.noise.view(), this.dmc.view()];
   }
 
   powerOn(): void {

@@ -2,12 +2,14 @@
 // calls `read`, so pass a side-effect-free peek when disassembling I/O space.
 // Operand syntax follows the usual 6502 assembler notation.
 // src: https://www.nesdev.org/wiki/CPU_addressing_modes, docs/hardware/nes/cpu-6502.md §3
-import { Mode, OPCODES } from './cpu-tables';
+import { DISPLAY_NAME, Mode, OPCODES } from './cpu-tables';
 
 export interface Disassembly {
   len: number;
   bytes: number[];
   text: string;
+  /** Present (true) only for an opcode the original 6502 documentation leaves out. */
+  unofficial?: true;
 }
 
 const hex2 = (n: number) => n.toString(16).toUpperCase().padStart(2, '0');
@@ -56,5 +58,7 @@ export function disassemble(read: (a: number) => number, addr: number): Disassem
   const hi = len > 2 ? read((addr + 2) & 0xffff) : 0;
   const bytes = len === 1 ? [opcode] : len === 2 ? [opcode, lo] : [opcode, lo, hi];
   const operand = operandText(mode, lo, hi, (addr + len) & 0xffff);
-  return { len, bytes, text: operand ? `${info.mnemonic} ${operand}` : info.mnemonic };
+  const name = DISPLAY_NAME[info.mnemonic];
+  const text = operand ? `${name} ${operand}` : name;
+  return info.official ? { len, bytes, text } : { len, bytes, text, unofficial: true };
 }

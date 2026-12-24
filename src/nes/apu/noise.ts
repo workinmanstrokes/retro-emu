@@ -1,6 +1,6 @@
 // Noise channel ($400C-$400F). src: https://www.nesdev.org/wiki/APU_Noise, docs/hardware/nes/apu.md §6
 import type { ApuTiming } from '../../core/region';
-import { Envelope, LENGTHS, NEVER, type StateReader, type StateWriter } from './common';
+import { type ChannelView, Envelope, LENGTHS, NEVER, type StateReader, type StateWriter } from './common';
 
 export class Noise {
   readonly env = new Envelope();
@@ -68,6 +68,18 @@ export class Noise {
 
   /** Power-on: the LFSR seeds to 1. Soft reset leaves it alone. */
   powerOn(): void { this.shift = 1; this.refresh(); }
+
+  /** The shape is the next 32 LFSR outputs at the current volume (a copy of the register: nothing advances). */
+  view(): ChannelView {
+    const volume = this.env.out();
+    const wave = new Float32Array(32);
+    let sr = this.shift;
+    for (let i = 0; i < 32; i++) {
+      wave[i] = (sr & 1) === 0 ? volume / 15 : 0;
+      sr = (sr >> 1) | (((sr ^ (sr >> (this.mode ? 6 : 1))) & 1) << 14);
+    }
+    return { name: 'noise', wave, state: { enabled: +this.enabled, length: this.length, period: this.period, mode: +this.mode, volume, lfsr: this.shift } };
+  }
 
   save(w: StateWriter): void {
     this.env.save(w);

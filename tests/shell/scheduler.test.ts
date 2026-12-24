@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, test } from 'vitest';
+import type { Debug } from '../../src/core/core';
 import { REGIONS } from '../../src/core/region';
 import { MASTER_GAIN, Scheduler } from '../../src/shell/scheduler';
 import { Clock, FakeAudio, FakeCore } from './fakes';
@@ -185,5 +186,29 @@ describe('input polling', () => {
     audio.level = 10 * frameSamples(audio);
     step();
     expect(order).toEqual(['poll', 'draw', 'poll']);
+  });
+});
+
+describe('debugger stops', () => {
+  test('a frame that ends on a breakpoint pauses the scheduler, reports it once and runs no more frames', () => {
+    const stops: string[] = [];
+    core.debug = { hitBreakpoint: () => core.frames === 2, lastBreak: () => ({ kind: 'exec' as const, value: 0xc5f5 }) } as unknown as Debug;
+    sched = new Scheduler(core, audio, clock.now, { onBreak: (kind, value) => stops.push(`${kind}:${value}`) });
+    sched.start();
+    const ran = step(); // an empty queue allows 3 frames; the 2nd stops on the breakpoint
+    expect(ran).toBe(2);
+    expect(core.frames).toBe(2);
+    expect(sched.running).toBe(false);
+    expect(stops).toEqual(['exec:50677']);
+    expect(step()).toBe(0); // paused: no frames
+    expect(stops).toHaveLength(1);
+  });
+
+  test('a core with no debugger, or one that did not stop, runs as before', () => {
+    core.debug = { hitBreakpoint: () => false, lastBreak: () => null } as unknown as Debug;
+    sched = new Scheduler(core, audio, clock.now, { onBreak: () => { throw new Error('no stop expected'); } });
+    sched.start();
+    expect(step()).toBe(3);
+    expect(sched.running).toBe(true);
   });
 });
