@@ -87,6 +87,18 @@ export class Dmc {
     }
   }
 
+  /** CPU cycles until the timer or a pending load DMA does something. */
+  quiet(): number {
+    const t = this.timer > 1 ? this.timer - 1 : 0;
+    return this.dmaDelay > 0 && this.dmaDelay - 1 < t ? this.dmaDelay - 1 : t;
+  }
+
+  /** Skips `n <= quiet()` cycles. */
+  advance(n: number): void {
+    this.timer -= n;
+    if (this.dmaDelay > 0) this.dmaDelay -= n;
+  }
+
   powerOn(): void {
     this.irqFlag = this.dmaPending = false;
     this.level = 0;

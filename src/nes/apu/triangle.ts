@@ -1,5 +1,5 @@
 // Triangle channel ($4008-$400B). src: https://www.nesdev.org/wiki/APU_Triangle, docs/hardware/nes/apu.md §5
-import { LENGTHS, type StateReader, type StateWriter } from './common';
+import { LENGTHS, NEVER, type StateReader, type StateWriter } from './common';
 
 // 32-step sequence 15..0, 0..15 (4-bit output)
 const SEQ = new Uint8Array(32);
@@ -41,6 +41,15 @@ export class Triangle {
       this.timer = this.period;
       if (this.length > 0 && this.linear > 0) { this.seq = (this.seq + 1) & 31; this.output = SEQ[this.seq]; }
     } else this.timer--;
+  }
+
+  /** CPU cycles until the output can change by itself; while the sequencer is stopped it never does. */
+  quiet(): number { return this.length > 0 && this.linear > 0 ? this.timer : NEVER; }
+
+  /** Skips `n` cycles. The sequencer only moves in the cycles `quiet()` excludes, so just the timer is kept. */
+  advance(n: number): void {
+    if (n <= this.timer) { this.timer -= n; return; }
+    this.timer = this.period - ((n - this.timer - 1) % (this.period + 1));
   }
 
   clockQuarter(): void {

@@ -1,6 +1,6 @@
 // Noise channel ($400C-$400F). src: https://www.nesdev.org/wiki/APU_Noise, docs/hardware/nes/apu.md §6
 import type { ApuTiming } from '../../core/region';
-import { Envelope, LENGTHS, type StateReader, type StateWriter } from './common';
+import { Envelope, LENGTHS, NEVER, type StateReader, type StateWriter } from './common';
 
 export class Noise {
   readonly env = new Envelope();
@@ -37,18 +37,34 @@ export class Noise {
 
   /** Every CPU cycle. */
   clockTimer(): void {
-    if (this.timer === 0) {
-      this.timer = this.period;
-      const fb = (this.shift ^ (this.shift >> (this.mode ? 6 : 1))) & 1;
-      this.shift = (this.shift >> 1) | (fb << 14);
-      this.refresh();
-    } else this.timer--;
+    if (this.timer > 1) { this.timer--; return; } // a shift every `period` CPU cycles, as the DMC counts
+    this.timer = this.period;
+    const fb = (this.shift ^ (this.shift >> (this.mode ? 6 : 1))) & 1;
+    this.shift = (this.shift >> 1) | (fb << 14);
+    this.refresh();
+  }
+
+  /** CPU cycles until the output can change by itself; with the length at 0 the channel is silent whatever the LFSR does. */
+  quiet(): number { return this.length === 0 ? NEVER : this.timer > 1 ? this.timer - 1 : 0; }
+
+  /** Skips `n` cycles, running the LFSR for the shifts that fall in them. */
+  advance(n: number): void {
+    const first = this.timer > 1 ? this.timer : 1; // the cycle of the next shift
+    if (n < first) { this.timer -= n; return; }
+    const m = n - first;
+    for (let i = 1 + Math.floor(m / this.period); i > 0; i--) {
+      this.shift = (this.shift >> 1) | (((this.shift ^ (this.shift >> (this.mode ? 6 : 1))) & 1) << 14);
+    }
+    this.timer = this.period - (m % this.period);
   }
 
   clockQuarter(): void { this.env.clock(); this.refresh(); }
   clockHalf(): void { if (this.length > 0 && !this.env.loop) this.length--; this.refresh(); }
 
   private refresh(): void { this.output = (this.shift & 1) === 0 && this.length > 0 ? this.env.out() : 0; }
+
+  /** The LFSR, for tests. */
+  get lfsr(): number { return this.shift; }
 
   /** Power-on: the LFSR seeds to 1. Soft reset leaves it alone. */
   powerOn(): void { this.shift = 1; this.refresh(); }

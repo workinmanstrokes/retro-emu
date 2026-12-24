@@ -1,5 +1,5 @@
 // Pulse channels ($4000-$4007). src: https://www.nesdev.org/wiki/APU_Pulse, docs/hardware/nes/apu.md §4
-import { Envelope, LENGTHS, type StateReader, type StateWriter } from './common';
+import { Envelope, LENGTHS, NEVER, type StateReader, type StateWriter } from './common';
 
 // Duty waveforms stepped 0..7. src: https://www.nesdev.org/wiki/APU_Pulse (duty table, "0 1 0 0 0 0 0 0" etc.)
 const DUTY = [
@@ -37,10 +37,12 @@ export class Pulse {
         this.sweepNegate = (v & 8) !== 0;
         this.sweepShift = v & 7;
         this.sweepReload = true;
+        this.updateMute();
         break;
-      case 2: this.period = (this.period & 0x700) | v; break;
+      case 2: this.period = (this.period & 0x700) | v; this.updateMute(); break;
       case 3:
         this.period = (this.period & 0xff) | ((v & 7) << 8);
+        this.updateMute();
         if (this.enabled) this.length = LENGTHS[v >> 3];
         this.seq = 0; // restarts the sequencer, not the timer
         this.env.start = true;
@@ -61,7 +63,9 @@ export class Pulse {
     return t < 0 ? 0 : t;
   }
 
-  private muted(): boolean { return this.period < 8 || this.target() > 0x7ff; }
+  /** Cached: only a change to the period or the sweep registers can change it. */
+  private mute = true;
+  private updateMute(): void { this.mute = this.period < 8 || this.target() > 0x7ff; }
 
   /** Every APU cycle (2 CPU cycles). */
   clockTimer(): void {
@@ -72,11 +76,22 @@ export class Pulse {
     } else this.timer--;
   }
 
+  /** APU cycles (2 CPU cycles each) until the output can change by itself; a silent channel never does. */
+  quiet(): number { return this.length === 0 || this.mute ? NEVER : 2 * this.timer; }
+
+  /** Skips `clocks` timer clocks. Only a silent channel can wrap, where the sequencer phase just keeps counting. */
+  advance(clocks: number): void {
+    if (clocks <= this.timer) { this.timer -= clocks; return; }
+    const m = clocks - (this.timer + 1);
+    this.seq = (this.seq + 1 + Math.floor(m / (this.period + 1))) & 7;
+    this.timer = this.period - (m % (this.period + 1));
+  }
+
   clockQuarter(): void { this.env.clock(); this.refresh(); }
 
   clockHalf(): void {
     if (this.length > 0 && !this.env.loop) this.length--;
-    if (this.sweepDiv === 0 && this.sweepEnabled && this.sweepShift > 0 && !this.muted()) this.period = this.target();
+    if (this.sweepDiv === 0 && this.sweepEnabled && this.sweepShift > 0 && !this.mute) { this.period = this.target(); this.updateMute(); }
     if (this.sweepDiv === 0 || this.sweepReload) {
       this.sweepDiv = this.sweepPeriod;
       this.sweepReload = false;
@@ -85,7 +100,7 @@ export class Pulse {
   }
 
   private refresh(): void {
-    this.output = this.length === 0 || DUTY[(this.duty << 3) | this.seq] === 0 || this.muted() ? 0 : this.env.out();
+    this.output = this.length === 0 || DUTY[(this.duty << 3) | this.seq] === 0 || this.mute ? 0 : this.env.out();
   }
 
   save(w: StateWriter): void {
@@ -98,6 +113,7 @@ export class Pulse {
     this.env.load(r);
     this.length = r.i(); this.enabled = r.b(); this.duty = r.i(); this.period = r.i(); this.timer = r.i(); this.seq = r.i();
     this.sweepEnabled = r.b(); this.sweepPeriod = r.i(); this.sweepNegate = r.b(); this.sweepShift = r.i(); this.sweepDiv = r.i(); this.sweepReload = r.b();
+    this.updateMute();
     this.refresh();
   }
 }

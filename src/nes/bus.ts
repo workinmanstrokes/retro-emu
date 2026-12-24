@@ -139,7 +139,7 @@ export class Bus implements CpuBus {
    * the fetch would otherwise land on a put cycle, then the fetch on a get cycle: 3 or 4 cycles. Registers with
    * read side effects see the repeated reads (the controller double-read glitch). It only starts on a read, so a
    * write (or the writes of an interrupt sequence) delays it. The CPU's own read follows.
-   * src: docs/hardware/nes/memory-map.md ง5, https://www.nesdev.org/wiki/DMA#DMC_DMA */
+   * src: docs/hardware/nes/memory-map.md ยง5, https://www.nesdev.org/wiki/DMA#DMC_DMA */
   private dmcStall(addr: number): void {
     const sideEffects = addr >= 0x2000 && addr < 0x4020;
     for (let i = 0; i < 2 || !this.isGetCycle(); i++) { // halt, dummy, then align

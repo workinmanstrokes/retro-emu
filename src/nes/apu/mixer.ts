@@ -23,7 +23,8 @@ const TWO_PI = 2 * Math.PI;
  * edges from aliasing), filters them and queues them in a ring that `drain` empties. */
 export class Resampler {
   private cyclesPerSample = 0; // 0 = no sample rate set: nothing is produced
-  private phase = 0;
+  private frac = 0; // fractional CPU cycles carried into the next output sample
+  private limit = 0; // CPU cycles in the sample being accumulated
   private sum = 0;
   private n = 0;
   private readonly ring = new Float32Array(16384);
@@ -35,10 +36,12 @@ export class Resampler {
   constructor(private readonly cpuHz: number) {}
 
   setSampleRate(hz: number): void {
-    this.sum = this.n = this.phase = 0;
+    this.sum = this.n = this.frac = 0;
     this.head = this.count = 0;
     if (!(hz > 0)) { this.cyclesPerSample = 0; return; }
     this.cyclesPerSample = this.cpuHz / hz;
+    this.limit = Math.floor(this.cyclesPerSample);
+    this.frac = this.cyclesPerSample - this.limit;
     const dt = 1 / hz;
     const hp = (f: number): number => { const rc = 1 / (TWO_PI * f); return rc / (rc + dt); };
     this.hpA1 = hp(HP1_HZ);
@@ -48,15 +51,25 @@ export class Resampler {
     this.hpX1 = this.hpY1 = this.hpX2 = this.hpY2 = this.lpY = 0;
   }
 
-  /** One CPU cycle's mixed level. */
-  push(level: number): void {
+  /** `cycles` CPU cycles at the same mixed `level`. */
+  pushRun(level: number, cycles: number): void {
     if (this.cyclesPerSample === 0) return;
-    this.sum += level;
-    this.n++;
-    if (++this.phase < this.cyclesPerSample) return;
-    this.phase -= this.cyclesPerSample;
+    while (cycles > 0) {
+      const room = this.limit - this.n; // cycles the sample being accumulated still wants
+      if (cycles < room) { this.sum += level * cycles; this.n += cycles; return; }
+      this.sum += level * room;
+      this.n += room;
+      cycles -= room;
+      this.emit();
+    }
+  }
+
+  private emit(): void {
     const x = this.sum / this.n;
     this.sum = 0; this.n = 0;
+    this.frac += this.cyclesPerSample; // whole cycles go to the next sample, the remainder carries
+    this.limit = Math.floor(this.frac);
+    this.frac -= this.limit;
     // y[i] = a * (y[i-1] + x[i] - x[i-1])
     const y1 = this.hpA1 * (this.hpY1 + x - this.hpX1);
     this.hpX1 = x; this.hpY1 = y1;

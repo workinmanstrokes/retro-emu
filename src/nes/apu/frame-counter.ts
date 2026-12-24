@@ -16,6 +16,7 @@ export class FrameCounter {
   private c = 0; // CPU cycles since the sequence restarted
   private delay = 0; // cycles until a $4017 write restarts the sequence
   private next = 0; // index of the next step in the current mode
+  private nextEvent = 0; // the next cycle `event()` must run, so ordinary cycles only count
   private readonly at4: number[];
   private readonly at5: number[];
   private readonly half4: boolean[];
@@ -43,12 +44,18 @@ export class FrameCounter {
       this.mode5 = this.pendingMode5; // the new mode only takes effect now
       this.c = 0;
       this.next = 0;
+      this.schedule();
       return this.mode5 ? QUARTER | HALF : 0; // 5-step mode clocks right after the delay, not at write time
     }
+    if (++this.c < this.nextEvent) return 0; // nothing happens on most cycles
+    return this.event();
+  }
+
+  /** The cycle the sequence does something: a step, the IRQ flag, or the wrap. */
+  private event(): number {
     const four = !this.mode5;
-    const period = four ? this.t.frame4.period : this.t.frame5.period;
     let wrapped = false;
-    if (++this.c >= period) { this.c = 0; this.next = 0; wrapped = true; }
+    if (this.c >= (four ? this.t.frame4.period : this.t.frame5.period)) { this.c = 0; this.next = 0; wrapped = true; }
     let clocks = 0;
     const at = four ? this.at4 : this.at5;
     if (this.c === at[this.next]) {
@@ -56,13 +63,41 @@ export class FrameCounter {
       this.next++;
     }
     if (four && !this.inhibit && (wrapped || this.c === this.t.frame4.irqAt || this.c === this.t.frame4.irqAt + 1)) this.irqFlag = true;
+    this.schedule();
     return clocks;
+  }
+
+  /** Works out `nextEvent`, the first cycle after `c` that needs `event()`. */
+  private schedule(): void {
+    const four = !this.mode5;
+    let n = four ? this.t.frame4.period : this.t.frame5.period;
+    const at = four ? this.at4 : this.at5;
+    if (this.next < at.length && at[this.next] > this.c && at[this.next] < n) n = at[this.next];
+    if (four) {
+      const i = this.t.frame4.irqAt;
+      if (i > this.c && i < n) n = i;
+      else if (i + 1 > this.c && i + 1 < n) n = i + 1;
+    }
+    this.nextEvent = n;
+  }
+
+  /** Cycles from now that pass with no clock, flag change or write-delay expiry (see Apu.tick's skipping). */
+  quiet(): number {
+    const q = this.nextEvent - this.c - 1;
+    return this.delay > 0 && this.delay - 1 < q ? this.delay - 1 : q;
+  }
+
+  /** Skips `n <= quiet()` cycles. */
+  advance(n: number): void {
+    this.c += n;
+    if (this.delay > 0) this.delay -= n;
   }
 
   /** Power-up acts as $4017 = $00 (4-step, IRQ enabled). */
   powerOn(): void {
     this.irqFlag = this.mode5 = this.inhibit = this.pendingMode5 = false;
     this.c = this.delay = this.next = 0;
+    this.schedule();
   }
 
   /** Reset keeps the $4017 mode (hardware behaves as if the last value were written again). */
@@ -78,5 +113,6 @@ export class FrameCounter {
 
   load(r: StateReader): void {
     this.irqFlag = r.b(); this.mode5 = r.b(); this.inhibit = r.b(); this.pendingMode5 = r.b(); this.c = r.i(); this.delay = r.i(); this.next = r.i();
+    this.schedule();
   }
 }

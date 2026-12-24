@@ -6,6 +6,7 @@ import { describe, expect, test } from 'vitest';
 import { REGIONS } from '../../src/core/region';
 import { Apu } from '../../src/nes/apu/apu';
 import { PULSE_TABLE, TND_TABLE } from '../../src/nes/apu/mixer';
+import { Noise } from '../../src/nes/apu/noise';
 import { Nes } from '../../src/nes/nes';
 import { ROM_DIR, buildRom, runBlargg } from './harness';
 
@@ -60,29 +61,40 @@ describe('mixer', () => {
 
 describe('frame counter', () => {
   const lenStatus = (apu: Apu): number => apu.cpuRead(0x4015) & 1;
-  test('5-step mode: the immediate half-frame clock comes after the 3/4 cycle delay, not at write time', () => {
-    const apu = newApu();
-    apu.cpuWrite(0x4015, 1);
-    apu.cpuWrite(0x4000, 0x00); // not halted
-    apu.cpuWrite(0x4003, 0x18); // length index 3 -> 2
-    apu.cpuWrite(0x4017, 0x80);
-    expect(lenStatus(apu)).toBe(1); // 2 -> still 2 at write time
-    run(apu, 2);
-    expect(lenStatus(apu)).toBe(1); // delay not over
-    run(apu, 3);
-    expect(lenStatus(apu)).toBe(1); // clocked once: 2 -> 1
-    run(apu, 4);
-    // a second clock needs the next step, far away: still non-zero
-    expect(lenStatus(apu)).toBe(1);
-  });
+  // Length 2 (index 3) needs two half-frame clocks to reach 0, and the status bit shows it exactly when it does.
+  for (const [slow, delay] of [[false, 3], [true, 4]] as const) {
+    test(`5-step mode: the immediate half-frame clock lands when the ${delay}-cycle $4017 delay ends, not at write time`, () => {
+      const apu = newApu();
+      apu.cpuWrite(0x4015, 1);
+      apu.cpuWrite(0x4000, 0x00); // not halted
+      apu.cpuWrite(0x4003, 0x18); // length index 3 -> 2
+      apu.cpuWrite(0x4017, 0x80, slow);
+      run(apu, delay - 1);
+      expect(lenStatus(apu)).toBe(1);
+      run(apu, 1); // the delay ends: first clock, 2 -> 1
+      expect(lenStatus(apu)).toBe(1);
+      apu.cpuWrite(0x4017, 0x80, slow); // a clock at write time would take it to 0 right here
+      expect(lenStatus(apu)).toBe(1);
+      run(apu, delay - 1);
+      expect(lenStatus(apu)).toBe(1);
+      run(apu, 1); // the second delay ends: second clock, 1 -> 0
+      expect(lenStatus(apu)).toBe(0);
+    });
+  }
 
-  test('the new mode only takes effect after the delay', () => {
+  test('the new mode only takes effect after the delay: the old 4-step sequence still sets its IRQ inside it', () => {
     const apu = newApu();
-    run(apu, 100);
-    apu.cpuWrite(0x4017, 0x80); // 5-step requested
-    run(apu, 29828 - 100 + 1); // within the old 4-step sequence the flag would be set by now
-    // old sequence still running during the 3/4 cycle delay only: after the delay the sequence restarted in 5-step mode
-    expect(apu.cpuRead(0x4015) & 0x40).toBe(0);
+    run(apu, 29826); // 2 cycles before the 4-step flag (cycle 29828)
+    apu.cpuWrite(0x4017, 0x80); // asks for 5-step, which never sets the flag
+    run(apu, 2);
+    expect(apu.cpuRead(0x4015) & 0x40).toBe(0x40); // set by the old sequence at 29828, inside the 3-cycle delay
+    const apu2 = newApu();
+    run(apu2, 29826);
+    apu2.cpuWrite(0x4017, 0x80);
+    run(apu2, 60000);
+    apu2.cpuRead(0x4015);
+    run(apu2, 60000);
+    expect(apu2.cpuRead(0x4015) & 0x40).toBe(0); // and once the delay is over it is 5-step
   });
 
   test('a soft reset keeps the $4017 mode (5-step stays 5-step: no frame IRQ ever)', () => {
@@ -113,6 +125,25 @@ describe('frame counter', () => {
     expect(REGIONS.ntsc.apu.dmcPeriods).toHaveLength(16);
     expect(REGIONS.ntsc.apu.frame4.period).toBe(29830);
     expect(REGIONS.ntsc.apu.frame5.period).toBe(37282);
+  });
+});
+
+describe('noise timer', () => {
+  test('shifts exactly every `period` CPU cycles (table index 0 and 4)', () => {
+    for (const idx of [0, 4]) {
+      const noise = new Noise(REGIONS.ntsc.apu.noisePeriods);
+      noise.write(2, idx);
+      const seen: number[] = [];
+      let last = noise.lfsr;
+      for (let cycle = 1; cycle <= 400 && seen.length < 4; cycle++) {
+        noise.clockTimer();
+        if (noise.lfsr !== last) { seen.push(cycle); last = noise.lfsr; }
+      }
+      const period = REGIONS.ntsc.apu.noisePeriods[idx];
+      expect(seen[1] - seen[0]).toBe(period);
+      expect(seen[2] - seen[1]).toBe(period);
+      expect(seen[3] - seen[2]).toBe(period);
+    }
   });
 });
 
@@ -204,6 +235,32 @@ describe('save state', () => {
     expect(nes.loadState(s).ok).toBe(true);
     expect(nes.bus.apu.serialize()).toEqual(before);
   });
+});
+
+describe('quiet-cycle skipping', () => {
+  test('gives exactly the same state and samples as ticking every cycle, under random register traffic', () => {
+    let seed = 12345;
+    const rnd = (n: number): number => { seed = (Math.imul(seed, 1103515245) + 12345) >>> 0; return (seed >>> 8) % n; };
+    const regs = [0x4000, 0x4001, 0x4002, 0x4003, 0x4004, 0x4005, 0x4006, 0x4007, 0x4008, 0x400a, 0x400b, 0x400c, 0x400e, 0x400f, 0x4010, 0x4011, 0x4012, 0x4013, 0x4015, 0x4017];
+    for (let round = 0; round < 6; round++) {
+      const mk = (look: boolean): Apu => { const a = newApu(() => {}, (x) => x & 0xff); a.lookahead = look; a.setSampleRate(44100); return a; };
+      const fast = mk(true), slow = mk(false);
+      const fa = new Float32Array(8192), sa = new Float32Array(8192);
+      for (let op = 0; op < 400; op++) {
+        const n = rnd(4) === 0 ? rnd(40000) : rnd(300);
+        for (let i = 0; i < n; i++) { fast.tick(); slow.tick(); while (fast.dmcDmaPending) fast.dmcFetch(); while (slow.dmcDmaPending) slow.dmcFetch(); }
+        const r = regs[rnd(regs.length)], v = rnd(256), g = rnd(2) === 0;
+        if (r === 0x4015 && rnd(3) > 0) { fast.cpuWrite(r, 0x1f, g); slow.cpuWrite(r, 0x1f, g); } else { fast.cpuWrite(r, v, g); slow.cpuWrite(r, v, g); }
+        if (rnd(5) === 0) expect(fast.cpuRead(0x4015)).toBe(slow.cpuRead(0x4015));
+        if (op % 20 === 0) {
+          expect(fast.serialize()).toEqual(slow.serialize());
+          const nf = fast.drain(fa), ns = slow.drain(sa);
+          expect(nf).toBe(ns);
+          for (let i = 0; i < nf; i++) expect(Math.abs(fa[i] - sa[i])).toBeLessThan(1e-5); // run vs per-cycle float sums differ in the last bits
+        }
+      }
+    }
+  }, 60_000);
 });
 
 describe('audio out', () => {

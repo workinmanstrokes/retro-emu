@@ -46,7 +46,7 @@ export const REGIONS: { ntsc: RegionTiming } = {
     cpuHz: 21477272 / 12, // src: https://www.nesdev.org/wiki/Cycle_reference_chart (1.789773 MHz)
     apu: {
       // src: https://www.nesdev.org/wiki/APU_Frame_Counter (step table in APU cycles, +0.5 for the PUT cycle) and
-      //      docs/hardware/nes/apu.md ง2. The CPU-cycle figures 7457/14913/22371/29829/37281 come from the wiki's
+      //      docs/hardware/nes/apu.md ยง2. The CPU-cycle figures 7457/14913/22371/29829/37281 come from the wiki's
       //      "additional delay of one CPU cycle"; the 4-step period is 29830 and the 5-step 37282.
       frame4: {
         period: 29830,
@@ -57,9 +57,9 @@ export const REGIONS: { ntsc: RegionTiming } = {
         period: 37282,
         steps: [{ at: 7457, half: false }, { at: 14913, half: true }, { at: 22371, half: false }, { at: 37281, half: true }],
       },
-      // src: https://www.nesdev.org/wiki/APU_Noise (NTSC period table), docs/hardware/nes/apu.md ง6
+      // src: https://www.nesdev.org/wiki/APU_Noise (NTSC period table), docs/hardware/nes/apu.md ยง6
       noisePeriods: [4, 8, 16, 32, 64, 96, 128, 160, 202, 254, 380, 508, 762, 1016, 2034, 4068],
-      // src: https://www.nesdev.org/wiki/APU_DMC (NTSC rate table), docs/hardware/nes/apu.md ง7
+      // src: https://www.nesdev.org/wiki/APU_DMC (NTSC rate table), docs/hardware/nes/apu.md ยง7
       dmcPeriods: [428, 380, 340, 320, 286, 254, 226, 214, 190, 160, 142, 128, 106, 84, 72, 54],
     },
   },
