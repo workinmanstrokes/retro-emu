@@ -1,17 +1,11 @@
 // The NES as a `Core`: cartridge + bus + CPU, with the chips attached as later tasks add them.
 // src: docs/hardware/nes/README.md (machine overview)
-import type { Core, Frame, LoadResult } from '../core/core';
+import type { Core, Frame, Halt, LoadResult } from '../core/core';
 import { packState, unpackState } from '../core/state';
 import { Bus } from './bus';
 import { parseRom, type Cartridge } from './cartridge';
 import { Cpu6502 } from './cpu6502';
 import { createMapper, mapperName, type Mapper } from './mappers/mapper';
-
-export interface Halt {
-  pc: number;
-  opcode: number;
-  message: string; // ready to show the player
-}
 
 const WIDTH = 256, HEIGHT = 240;
 
@@ -21,7 +15,8 @@ export class Nes implements Core {
   readonly cpu = new Cpu6502(this.bus);
   readonly ppu = this.bus.ppu;
   /** Set when the CPU hit an undefined opcode; `runFrame` does nothing until the next reset or load. */
-  halted: Halt | null = null;
+  private haltState: Halt | null = null;
+  halted(): Halt | null { return this.haltState; }
   private cart: Cartridge | null = null;
   private id = 0;
   private readonly screen: Frame = { width: WIDTH, height: HEIGHT, pixels: new Uint32Array(WIDTH * HEIGHT).fill(0xff000000) };
@@ -53,7 +48,7 @@ export class Nes implements Core {
   /** Soft reset is the console's reset button (RAM and cartridge RAM survive); hard is power-cycling. */
   reset(hard: boolean): void {
     if (!this.cart) return;
-    this.halted = null;
+    this.haltState = null;
     if (hard) {
       const saved = this.bus.mapper?.batteryRam()?.slice();
       const fresh = createMapper(this.cart);
@@ -70,7 +65,7 @@ export class Nes implements Core {
   }
 
   runFrame(): void {
-    if (!this.cart || this.halted) return;
+    if (!this.cart || this.haltState) return;
     this.ppu.frameDone = false;
     let pc = 0;
     try {
@@ -82,7 +77,7 @@ export class Nes implements Core {
       const opcode = this.bus.peek(pc);
       const hex = (n: number, w: number): string => n.toString(16).toUpperCase().padStart(w, '0');
       const undefinedOp = e instanceof Error && /Opcode/.test(e.message);
-      this.halted = {
+      this.haltState = {
         pc,
         opcode,
         message: undefinedOp ? `The game crashed the CPU: undefined opcode $${hex(opcode, 2)} at $${hex(pc, 4)}.` : `The emulator stopped: ${e instanceof Error ? e.message : String(e)}`,
@@ -138,7 +133,7 @@ export class Nes implements Core {
     if (at !== un.body.length) return { ok: false, error: 'This save file is damaged.' };
     this.cpu.deserialize(parts[0]); this.bus.deserialize(parts[1]); this.ppu.deserialize(parts[2]);
     this.bus.apu.deserialize(parts[3]); this.bus.pads.deserialize(parts[4]); this.bus.mapper?.deserialize(parts[5]);
-    this.halted = null;
+    this.haltState = null;
     return { ok: true, title: 'NES game', detail: 'State loaded' };
   }
 }

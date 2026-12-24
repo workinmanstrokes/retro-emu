@@ -74,7 +74,7 @@ export function runBlargg(file: string, maxFrames = 3600, patch?: (rom: Uint8Arr
   let awaitingRestart = false;
   for (let f = 0; f < maxFrames; f++) {
     nes.runFrame();
-    if (nes.halted) return { status: 0xff, text: `halted: ${nes.halted.message}\n${text()}` };
+    if (nes.halted()) return { status: 0xff, text: `halted: ${nes.halted()!.message}\n${text()}` };
     if (nes.peek(0x6001) !== 0xde || nes.peek(0x6002) !== 0xb0 || nes.peek(0x6003) !== 0x61) continue;
     const status = nes.peek(0x6000);
     if (awaitingRestart) { // the old $81 is still in RAM until the test starts again

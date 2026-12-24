@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'vitest';
+import type { Core } from '../../src/core/core';
 import { parseRom } from '../../src/nes/cartridge';
 import { Controllers, Button } from '../../src/nes/controller';
 import { Nes } from '../../src/nes/nes';
@@ -186,17 +187,25 @@ describe('Nes shell', () => {
   // JAM ($02) at the reset vector
   const jam = (): Uint8Array => buildRom({ prg: [0xea, 0x02] });
 
+  test('the halt is visible through the Core interface', () => {
+    const core: Core = new Nes();
+    core.load(jam());
+    expect(core.halted()).toBeNull();
+    core.runFrame();
+    expect(core.halted()).toMatchObject({ pc: 0x8001, opcode: 0x02, message: expect.stringContaining('$02') });
+  });
+
   test('an undefined opcode halts the core and is reported, not thrown', () => {
     const n = new Nes();
     expect(n.load(jam()).ok).toBe(true);
     expect(() => n.runFrame()).not.toThrow();
-    expect(n.halted).toMatchObject({ pc: 0x8001, opcode: 0x02 });
-    expect(n.halted?.message).toMatch(/\$02/);
+    expect(n.halted()).toMatchObject({ pc: 0x8001, opcode: 0x02 });
+    expect(n.halted()?.message).toMatch(/\$02/);
     const cycles = n.cpu.cycles;
     n.runFrame(); // stays stopped
     expect(n.cpu.cycles).toBe(cycles);
     n.reset(false);
-    expect(n.halted).toBeNull();
+    expect(n.halted()).toBeNull();
   });
 
   test('runFrame advances exactly one PPU frame', () => {
@@ -219,7 +228,7 @@ describe('Nes shell', () => {
     expect(n.load(romWithMapper(9)).ok).toBe(false);
     expect(n.romId()).toBe(id);
     n.runFrame();
-    expect(n.halted).toBeNull();
+    expect(n.halted()).toBeNull();
   });
 
   test('save state round-trips and refuses another game', () => {

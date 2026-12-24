@@ -1,10 +1,13 @@
 // The CPU's memory map, the cycle clock and OAM DMA. Every CPU bus access is one CPU cycle, and each cycle
-// advances the rest of the machine (3 PPU dots, 1 APU tick) *before* the access happens.
+// advances the rest of the machine (3 PPU dots, 1 APU tick).
 //
-// Tick order (decision): PPU/APU run first, then the CPU access. So a $2002 read in the cycle covering dots
-// D..D+2 sees the state after dot D+2, and a line raised during the cycle is already visible to the CPU's
-// interrupt poll at the end of that same cycle (cpu6502 polls after each access). This is what blargg's
-// 2-nmi_and_brk / 3-nmi_and_irq expect; see the task report for the experiment.
+// Tick order: per cycle, the clock and APU tick and PPU_DOTS_BEFORE (2) PPU dots run, then the CPU access,
+// then the remaining dot, then the NMI/IRQ lines are synced so the CPU's end-of-cycle poll (cpu6502 polls after
+// each access) sees them. A $2002 read in the cycle covering dots D..D+2 therefore sees the PPU after dot D+1,
+// while an NMI raised on dot D+2 is already polled that same cycle.
+// The 2/1 split is an empirical CPU/PPU alignment, found by sweeping it against blargg's 2-nmi_and_brk
+// (fails with 0 or 1) and 3-nmi_and_irq (fails with 3). Task 6 must re-check it against ppu_vbl_nmi: the
+// suppression of NMI/flag on a same-dot $2002 read is not modelled yet.
 // src: docs/hardware/nes/memory-map.md §1, §2 (open bus), §4 (OAM DMA); docs/hardware/nes/controllers.md
 import { REGIONS } from '../core/region';
 import { ApuFrame } from './apu-frame';

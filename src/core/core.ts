@@ -2,6 +2,7 @@
 
 export type System = 'nes' | 'snes' | 'genesis';
 export type LoadResult = { ok: true; title: string; detail: string } | { ok: false; error: string };
+export interface Halt { pc: number; opcode: number; message: string } // message is ready to show the player
 export interface Frame { width: number; height: number; pixels: Uint32Array } // ABGR, for ImageData
 
 export interface Core {
@@ -9,6 +10,8 @@ export interface Core {
   load(rom: Uint8Array): LoadResult;
   reset(hard: boolean): void;
   runFrame(): void;
+  /** Non-null once the CPU has stopped (e.g. an undefined opcode); runFrame does nothing until reset or load. */
+  halted(): Halt | null;
   frame(): Frame;
   setSampleRate(hz: number): void;
   drainAudio(out: Float32Array): number; // mono samples written

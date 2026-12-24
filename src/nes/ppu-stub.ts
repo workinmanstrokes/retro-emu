@@ -2,9 +2,12 @@
 // the register file, OAM and VRAM. No rendering. Timing comes from REGIONS, never literals.
 // src: https://www.nesdev.org/wiki/PPU_frame_timing, docs/hardware/nes/ppu.md, docs/hardware/nes/ppu-nmi-timing.md
 import { REGIONS } from '../core/region';
+import type { Mirroring } from './cartridge';
 import type { Mapper } from './mappers/mapper';
 
 const R = REGIONS.ntsc;
+
+const NAMETABLE_BANK: Record<Mirroring, readonly number[]> = { h: [0, 0, 1, 1], v: [0, 1, 0, 1], single0: [0, 0, 0, 0], single1: [1, 1, 1, 1], four: [0, 1, 2, 3] };
 
 export class PpuStub {
   oam = new Uint8Array(256);
@@ -103,7 +106,7 @@ export class PpuStub {
    * src: docs/hardware/nes/memory-map.md §3 (vertical = [0,1,0,1], horizontal = [0,0,1,1]) */
   private nameIndex(addr: number): number {
     const table = (addr >> 10) & 3;
-    const bank = { h: [0, 0, 1, 1], v: [0, 1, 0, 1], single0: [0, 0, 0, 0], single1: [1, 1, 1, 1], four: [0, 1, 2, 3] }[this.mapper?.mirroring() ?? 'h'][table];
+    const bank = NAMETABLE_BANK[this.mapper?.mirroring() ?? 'h'][table];
     return (bank << 10) | (addr & 0x3ff);
   }
 

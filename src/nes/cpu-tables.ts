@@ -1,10 +1,10 @@
 // Opcode table for the 2A03's 6502 core: addressing mode + operation per opcode.
 // src: https://www.nesdev.org/wiki/Instruction_reference (official opcodes, modes)
 // src: https://www.nesdev.org/wiki/CPU_unofficial_opcodes (opcode matrix)
-// src: docs/hardware/nes/cpu-6502.md §3 (addressing modes), §6 (unofficial)
+// src: docs/hardware/nes/cpu-6502.md Â§3 (addressing modes), Â§6 (unofficial)
 // 237 opcodes are defined: the 151 official ones and 86 stable unofficial ones.
 // Left undefined (step() throws): the 12 JAM opcodes, which halt the CPU, and
-// the 7 unstable ones (8B AB 93 9F 9B 9C 9E). See docs/hardware/nes/cpu-6502.md §6.
+// the 4 unstable ones (8B 93 9F 9B). See docs/hardware/nes/cpu-6502.md Â§6.
 
 export const Mode = {
   IMP: 0, ACC: 1, IMM: 2, ZP: 3, ZPX: 4, ZPY: 5, ABS: 6, ABX: 7, ABY: 8,
@@ -87,7 +87,7 @@ const OFFICIAL: [number, OpName, ModeName][] = [
 ];
 
 // [opcode, mnemonic, mode]. src: https://www.nesdev.org/wiki/Programming_with_unofficial_opcodes,
-// https://www.nesdev.org/wiki/CPU_unofficial_opcodes, docs/hardware/nes/cpu-6502.md §6
+// https://www.nesdev.org/wiki/CPU_unofficial_opcodes, docs/hardware/nes/cpu-6502.md Â§6
 const UNOFFICIAL: [number, OpName, ModeName][] = [
   // NOPs that read and ignore their operand (the 1-byte ones are implied)
   [0x1a, 'NOP', 'IMP'], [0x3a, 'NOP', 'IMP'], [0x5a, 'NOP', 'IMP'], [0x7a, 'NOP', 'IMP'],
@@ -121,7 +121,7 @@ const UNOFFICIAL: [number, OpName, ModeName][] = [
   [0x0b, 'ANC', 'IMM'], [0x2b, 'ANC', 'IMM'], [0x4b, 'ALR', 'IMM'], [0x6b, 'ARR', 'IMM'],
   [0xcb, 'AXS', 'IMM'], [0xbb, 'LAS', 'ABY'], [0xeb, 'SBC', 'IMM'],
   // semi-stable: LXA #imm (A = X = (A | magic) & imm, magic $FF) and the SHX/SHY stores.
-  // src: https://www.nesdev.org/wiki/CPU_unofficial_opcodes, docs/hardware/nes/cpu-6502.md �6
+  // src: https://www.nesdev.org/wiki/CPU_unofficial_opcodes, docs/hardware/nes/cpu-6502.md §6
   [0xab, 'LXA', 'IMM'], [0x9c, 'SHY', 'ABX'], [0x9e, 'SHX', 'ABY'],
 ];
 
