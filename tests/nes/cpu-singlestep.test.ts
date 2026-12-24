@@ -1,6 +1,7 @@
-// Runs the CPU against SingleStepTests/65x02 nes6502 vectors: for every official
-// opcode, 10,000 random single-instruction cases checking final registers, RAM,
-// and the exact bus access sequence (dummy reads and writes included).
+// Runs the CPU against SingleStepTests/65x02 nes6502 vectors: for every opcode
+// except the skips below, 10,000 random single-instruction cases checking final
+// registers, RAM, the exact bus access sequence (dummy reads and writes
+// included) and step()'s returned cycle count.
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
@@ -27,18 +28,33 @@ class LoggingBus implements CpuBus {
   }
 }
 
-const official = OPCODES.filter((o) => o?.official).map((o) => o!.opcode);
+// Not emulated, so not tested:
+// - JAM/KIL/STP: these halt the CPU until reset.
+//   src: https://www.nesdev.org/wiki/CPU_unofficial_opcodes (opcode matrix)
+// - the unstable XAA/LXA (8B, AB), SHA/AHX (93, 9F), TAS/SHS (9B), SHY (9C) and
+//   SHX (9E): their results depend on analog effects and differ between chips.
+//   src: https://www.nesdev.org/wiki/CPU_unofficial_opcodes, docs/hardware/nes/cpu-6502.md §6
+const JAM = [0x02, 0x12, 0x22, 0x32, 0x42, 0x52, 0x62, 0x72, 0x92, 0xb2, 0xd2, 0xf2];
+const UNSTABLE = [0x8b, 0xab, 0x93, 0x9f, 0x9b, 0x9c, 0x9e];
+const SKIPPED = new Set([...JAM, ...UNSTABLE]);
+const TESTED = Array.from({ length: 256 }, (_, i) => i).filter((op) => !SKIPPED.has(op));
+
 const hex = (n: number) => n.toString(16).padStart(2, '0');
 
 test('the opcode table marks exactly the 151 official opcodes', () => {
-  expect(official.length).toBe(151);
+  expect(OPCODES.filter((o) => o?.official).length).toBe(151);
+});
+
+test('every opcode is defined except the skipped JAM and unstable ones', () => {
+  const undefinedOps = OPCODES.map((o, i) => (o ? -1 : i)).filter((i) => i >= 0);
+  expect(undefinedOps.map(hex)).toEqual([...SKIPPED].sort((a, b) => a - b).map(hex));
 });
 
 describe('SingleStepTests nes6502', () => {
-  for (const opcode of official) {
+  for (const opcode of TESTED) {
     const file = join(DIR, `${hex(opcode)}.json`);
     const missing = !existsSync(file);
-    const name = `${hex(opcode)} ${OPCODES[opcode]!.mnemonic}` + (missing ? ' (cache missing: run npm run fetch-roms)' : '');
+    const name = `${hex(opcode)} ${OPCODES[opcode]?.mnemonic ?? '(undefined)'}` + (missing ? ' (cache missing: run npm run fetch-roms)' : '');
     test.skipIf(missing)(name, () => {
       const cases: Case[] = JSON.parse(readFileSync(file, 'utf8'));
       const bus = new LoggingBus();
@@ -50,14 +66,15 @@ describe('SingleStepTests nes6502', () => {
         for (const [addr, v] of i.ram) bus.ram[addr] = v;
         cpu.pc = i.pc; cpu.s = i.s; cpu.a = i.a; cpu.x = i.x; cpu.y = i.y; cpu.p = i.p;
         bus.log = [];
-        cpu.step();
+        const taken = cpu.step();
         const f = t.final;
         const actual = {
           regs: { pc: cpu.pc, s: cpu.s, a: cpu.a, x: cpu.x, y: cpu.y, p: cpu.p },
           ram: f.ram.map(([addr]) => [addr, bus.ram[addr]]),
           cycles: bus.log,
+          returned: taken,
         };
-        const expected = { regs: { pc: f.pc, s: f.s, a: f.a, x: f.x, y: f.y, p: f.p }, ram: f.ram, cycles: t.cycles };
+        const expected = { regs: { pc: f.pc, s: f.s, a: f.a, x: f.x, y: f.y, p: f.p }, ram: f.ram, cycles: t.cycles, returned: t.cycles.length };
         // Compare cheaply per case; hand only the first mismatch to expect() for a readable diff.
         if (JSON.stringify(actual) !== JSON.stringify(expected)) {
           failures++;

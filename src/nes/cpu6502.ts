@@ -148,8 +148,48 @@ export class Cpu6502 {
         break;
       case Op.INC: this.rmw(mode, Op.INC); break;
       case Op.DEC: this.rmw(mode, Op.DEC); break;
+      // unofficial RMW: the official RMW, then an ALU op on the new value.
+      // src: https://www.nesdev.org/wiki/Programming_with_unofficial_opcodes ("RMW instructions"), docs/hardware/nes/cpu-6502.md §6
+      case Op.SLO: this.rmw(mode, Op.SLO); break;
+      case Op.RLA: this.rmw(mode, Op.RLA); break;
+      case Op.SRE: this.rmw(mode, Op.SRE); break;
+      case Op.RRA: this.rmw(mode, Op.RRA); break;
+      case Op.DCP: this.rmw(mode, Op.DCP); break;
+      case Op.ISC: this.rmw(mode, Op.ISC); break;
+      // unofficial loads, stores and combined immediates.
+      // src: https://www.nesdev.org/wiki/Programming_with_unofficial_opcodes, https://www.nesdev.org/6502_cpu.txt
+      case Op.LAX: this.a = this.x = this.zn(this.r(this.ea(mode, false))); break;
+      case Op.SAX: this.w(this.ea(mode, true), this.a & this.x); break; // no flags
+      case Op.LAS: { // A = X = S = memory AND S
+        const v = this.r(this.ea(mode, false)) & this.s;
+        this.a = this.x = this.s = this.zn(v);
+        break;
+      }
+      case Op.ANC: // AND, then C = N
+        this.a = this.zn(this.a & this.r(this.ea(mode, false)));
+        this.p = (this.p & ~C) | (this.a >> 7);
+        break;
+      case Op.ALR: this.a = this.lsr(this.a & this.r(this.ea(mode, false))); break; // AND, then LSR A
+      case Op.ARR: { // AND, then ROR A; C = bit 6, V = bit 6 xor bit 5 (binary mode)
+        const v = this.a & this.r(this.ea(mode, false));
+        this.a = this.zn((v >> 1) | ((this.p & C) << 7));
+        this.p = (this.p & ~(C | V)) | ((this.a >> 6) & 1) | (((this.a >> 6) ^ (this.a >> 5)) & 1 ? V : 0);
+        break;
+      }
+      case Op.AXS: { // X = (A AND X) - imm, without borrow; flags as CMP
+        const ax = this.a & this.x;
+        const v = this.r(this.ea(mode, false));
+        this.compare(ax, v);
+        this.x = (ax - v) & 0xff;
+        break;
+      }
+      // NOP: implied (cycle 2 reads the next byte and throws it away), or the
+      // unofficial ones that do their operand read and ignore the value; abs,X
+      // takes the fix-up read only on a page cross. src: docs/hardware/nes/cpu-6502.md §6
+      case Op.NOP:
+        if (mode === Mode.IMP) this.r(this.pc); else this.r(this.ea(mode, false));
+        break;
       // implied: cycle 2 reads the next byte and throws it away
-      case Op.NOP: this.r(this.pc); break;
       case Op.TAX: this.r(this.pc); this.x = this.zn(this.a); break;
       case Op.TAY: this.r(this.pc); this.y = this.zn(this.a); break;
       case Op.TXA: this.r(this.pc); this.a = this.zn(this.x); break;
@@ -287,7 +327,14 @@ export class Cpu6502 {
       case Op.ROL: v = this.rol(old); break;
       case Op.ROR: v = this.ror(old); break;
       case Op.INC: v = this.zn((old + 1) & 0xff); break;
-      default: v = this.zn((old - 1) & 0xff); break; // DEC
+      case Op.DEC: v = this.zn((old - 1) & 0xff); break;
+      case Op.SLO: v = this.asl(old); this.a = this.zn(this.a | v); break;
+      case Op.RLA: v = this.rol(old); this.a = this.zn(this.a & v); break;
+      case Op.SRE: v = this.lsr(old); this.a = this.zn(this.a ^ v); break;
+      case Op.RRA: v = this.ror(old); this.adc(v); break; // ADC uses the carry out of ROR
+      case Op.DCP: v = (old - 1) & 0xff; this.compare(this.a, v); break;
+      case Op.ISC: v = (old + 1) & 0xff; this.adc(v ^ 0xff); break;
+      default: throw new Error(`op ${op} is not a read-modify-write operation`);
     }
     this.w(addr, v);
   }

@@ -2,8 +2,9 @@
 // src: https://www.nesdev.org/wiki/Instruction_reference (official opcodes, modes)
 // src: https://www.nesdev.org/wiki/CPU_unofficial_opcodes (opcode matrix)
 // src: docs/hardware/nes/cpu-6502.md §3 (addressing modes), §6 (unofficial)
-// Only the 151 official opcodes are defined here; unofficial ones (Task 4) are
-// added as more DEFS rows with official = false, and more Op entries if needed.
+// 237 opcodes are defined: the 151 official ones and 86 stable unofficial ones.
+// Left undefined (step() throws): the 12 JAM opcodes, which halt the CPU, and
+// the 7 unstable ones (8B AB 93 9F 9B 9C 9E). See docs/hardware/nes/cpu-6502.md §6.
 
 export const Mode = {
   IMP: 0, ACC: 1, IMM: 2, ZP: 3, ZPX: 4, ZPY: 5, ABS: 6, ABX: 7, ABY: 8,
@@ -20,6 +21,9 @@ export const Op = {
   PLA: 38, PLP: 39, ROL: 40, ROR: 41, RTI: 42, RTS: 43, SBC: 44, SEC: 45, SED: 46,
   SEI: 47, STA: 48, STX: 49, STY: 50, TAX: 51, TAY: 52, TSX: 53, TXA: 54, TXS: 55,
   TYA: 56,
+  // unofficial. src: https://www.nesdev.org/wiki/Programming_with_unofficial_opcodes
+  ALR: 57, ANC: 58, ARR: 59, AXS: 60, DCP: 61, ISC: 62, LAS: 63, LAX: 64, RLA: 65,
+  RRA: 66, SAX: 67, SLO: 68, SRE: 69,
 } as const;
 export type OpName = keyof typeof Op;
 
@@ -82,6 +86,42 @@ const OFFICIAL: [number, OpName, ModeName][] = [
   [0x9a, 'TXS', 'IMP'], [0x98, 'TYA', 'IMP'],
 ];
 
+// [opcode, mnemonic, mode]. src: https://www.nesdev.org/wiki/Programming_with_unofficial_opcodes,
+// https://www.nesdev.org/wiki/CPU_unofficial_opcodes, docs/hardware/nes/cpu-6502.md §6
+const UNOFFICIAL: [number, OpName, ModeName][] = [
+  // NOPs that read and ignore their operand (the 1-byte ones are implied)
+  [0x1a, 'NOP', 'IMP'], [0x3a, 'NOP', 'IMP'], [0x5a, 'NOP', 'IMP'], [0x7a, 'NOP', 'IMP'],
+  [0xda, 'NOP', 'IMP'], [0xfa, 'NOP', 'IMP'],
+  [0x80, 'NOP', 'IMM'], [0x82, 'NOP', 'IMM'], [0x89, 'NOP', 'IMM'], [0xc2, 'NOP', 'IMM'],
+  [0xe2, 'NOP', 'IMM'],
+  [0x04, 'NOP', 'ZP'], [0x44, 'NOP', 'ZP'], [0x64, 'NOP', 'ZP'],
+  [0x14, 'NOP', 'ZPX'], [0x34, 'NOP', 'ZPX'], [0x54, 'NOP', 'ZPX'], [0x74, 'NOP', 'ZPX'],
+  [0xd4, 'NOP', 'ZPX'], [0xf4, 'NOP', 'ZPX'],
+  [0x0c, 'NOP', 'ABS'],
+  [0x1c, 'NOP', 'ABX'], [0x3c, 'NOP', 'ABX'], [0x5c, 'NOP', 'ABX'], [0x7c, 'NOP', 'ABX'],
+  [0xdc, 'NOP', 'ABX'], [0xfc, 'NOP', 'ABX'],
+  // loads and stores of A and X together
+  [0xa7, 'LAX', 'ZP'], [0xb7, 'LAX', 'ZPY'], [0xaf, 'LAX', 'ABS'], [0xbf, 'LAX', 'ABY'],
+  [0xa3, 'LAX', 'IZX'], [0xb3, 'LAX', 'IZY'],
+  [0x87, 'SAX', 'ZP'], [0x97, 'SAX', 'ZPY'], [0x8f, 'SAX', 'ABS'], [0x83, 'SAX', 'IZX'],
+  // read-modify-write then an ALU op on the new value
+  [0x07, 'SLO', 'ZP'], [0x17, 'SLO', 'ZPX'], [0x0f, 'SLO', 'ABS'], [0x1f, 'SLO', 'ABX'],
+  [0x1b, 'SLO', 'ABY'], [0x03, 'SLO', 'IZX'], [0x13, 'SLO', 'IZY'],
+  [0x27, 'RLA', 'ZP'], [0x37, 'RLA', 'ZPX'], [0x2f, 'RLA', 'ABS'], [0x3f, 'RLA', 'ABX'],
+  [0x3b, 'RLA', 'ABY'], [0x23, 'RLA', 'IZX'], [0x33, 'RLA', 'IZY'],
+  [0x47, 'SRE', 'ZP'], [0x57, 'SRE', 'ZPX'], [0x4f, 'SRE', 'ABS'], [0x5f, 'SRE', 'ABX'],
+  [0x5b, 'SRE', 'ABY'], [0x43, 'SRE', 'IZX'], [0x53, 'SRE', 'IZY'],
+  [0x67, 'RRA', 'ZP'], [0x77, 'RRA', 'ZPX'], [0x6f, 'RRA', 'ABS'], [0x7f, 'RRA', 'ABX'],
+  [0x7b, 'RRA', 'ABY'], [0x63, 'RRA', 'IZX'], [0x73, 'RRA', 'IZY'],
+  [0xc7, 'DCP', 'ZP'], [0xd7, 'DCP', 'ZPX'], [0xcf, 'DCP', 'ABS'], [0xdf, 'DCP', 'ABX'],
+  [0xdb, 'DCP', 'ABY'], [0xc3, 'DCP', 'IZX'], [0xd3, 'DCP', 'IZY'],
+  [0xe7, 'ISC', 'ZP'], [0xf7, 'ISC', 'ZPX'], [0xef, 'ISC', 'ABS'], [0xff, 'ISC', 'ABX'],
+  [0xfb, 'ISC', 'ABY'], [0xe3, 'ISC', 'IZX'], [0xf3, 'ISC', 'IZY'],
+  // immediate combined operations, LAS, and the SBC duplicate
+  [0x0b, 'ANC', 'IMM'], [0x2b, 'ANC', 'IMM'], [0x4b, 'ALR', 'IMM'], [0x6b, 'ARR', 'IMM'],
+  [0xcb, 'AXS', 'IMM'], [0xbb, 'LAS', 'ABY'], [0xeb, 'SBC', 'IMM'],
+];
+
 /** Per-opcode info for the disassembler and tests; undefined = not defined yet. */
 export const OPCODES: (OpcodeInfo | undefined)[] = new Array(256).fill(undefined);
 /** Hot-path lookups used by the interpreter. */
@@ -97,3 +137,4 @@ function define(rows: [number, OpName, ModeName][], official: boolean): void {
   }
 }
 define(OFFICIAL, true);
+define(UNOFFICIAL, false);
