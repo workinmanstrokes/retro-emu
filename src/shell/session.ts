@@ -52,11 +52,16 @@ export class Session {
     }
     this.hasGame = true;
     const saved = await this.soft(failed, () => this.store.loadBattery(this.core.romId()));
-    if (saved) this.core.loadBatteryRam(saved);
+    if (saved) await this.soft(failed, async () => this.core.loadBatteryRam(saved));
     await this.soft(failed, () => this.store.rememberRom(name, bytes));
-    this.pace.start();
-    this.notify({ kind: 'info', text: `Loaded ${name}.` });
-    this.onLoaded?.(name, r.detail);
+    this.pace.start(); // the game is loaded: nothing after this may leave it paused
+    try {
+      this.notify({ kind: 'info', text: `Loaded ${name}.` });
+      this.onLoaded?.(name, r.detail);
+    } catch (e) {
+      this.notify({ kind: 'error', text: `Something went wrong after loading: ${e instanceof Error ? e.message : String(e)}` });
+      return true;
+    }
     if (failed.v) this.notify({ kind: 'warn', text: STORAGE_WARNING });
     return true;
   }

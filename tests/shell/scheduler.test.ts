@@ -41,15 +41,20 @@ describe('pacing', () => {
   });
 
   test('a 3rd frame only runs when less than one frame of audio was queued at the start of the tick', () => {
-    const orig = core.runFrame.bind(core);
-    let inTick = 0, thirds = 0;
-    const origTick = sched.tick.bind(sched);
-    sched.tick = () => { inTick = 0; return origTick(); };
-    let startLevel = 0;
-    sched.tick = () => { inTick = 0; startLevel = audio.buffered() / frameSamples(audio); return origTick(); };
-    core.runFrame = () => { inTick++; if (inTick === 3) { thirds++; expect(startLevel).toBeLessThan(1); } orig(); };
-    for (let i = 0; i < 200; i++) step(i % 5 === 0 ? 120 : FRAME_MS);
-    expect(thirds).toBeGreaterThan(0);
+    const starts: number[] = [], ran: number[] = [];
+    for (let i = 0; i < 200; i++) {
+      const ms = i % 5 === 0 ? 120 : FRAME_MS;
+      clock.t += ms;
+      audio.elapse(ms);
+      starts.push(audio.buffered() / frameSamples(audio)); // the level the tick starts with
+      ran.push(sched.tick());
+    }
+    const thirds = ran.map((n, i) => ({ n, start: starts[i] })).filter((t) => t.n === 3);
+    expect(thirds.length).toBeGreaterThan(0);
+    for (const t of thirds) expect(t.start).toBeLessThan(1);
+    expect(Math.max(...ran)).toBeLessThanOrEqual(3);
+    // and whenever a tick started with a frame or more queued, it ran at most 2
+    ran.forEach((n, i) => { if (starts[i] >= 1) expect(n, `tick ${i}`).toBeLessThanOrEqual(2); });
   });
 
   for (const hz of [30, 60, 120, 144]) {

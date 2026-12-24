@@ -172,6 +172,27 @@ describe('storage that fails (full, blocked, private mode)', () => {
     expect(last()).toEqual({ kind: 'warn', text: WARNING });
   });
 
+  test('restoring the battery RAM throws: the game still starts and shows the soft warning', async () => {
+    const probe = new Nes();
+    probe.load(gameA());
+    await store.saveBattery(probe.romId(), new Uint8Array(8192).fill(1));
+    nes.loadBatteryRam = () => { throw new Error('RAM size mismatch'); };
+    const s2 = withStore(store);
+    expect(await s2.openRom('a.nes', gameA())).toBe(true);
+    expect(sched.running).toBe(true);
+    expect(loadedNames).toEqual(['a.nes']);
+    expect(last()).toEqual({ kind: 'warn', text: WARNING });
+  });
+
+  test('a throwing onLoaded hook still leaves the game running and shows an error, not an unhandled rejection', async () => {
+    const s2 = withStore(store);
+    s2.onLoaded = () => { throw new Error('ui broke'); };
+    await expect(s2.openRom('a.nes', gameA())).resolves.toBe(true);
+    expect(sched.running).toBe(true);
+    expect(last().kind).toBe('error');
+    expect(last().text).toMatch(/ui broke/);
+  });
+
   test('the warning is shown once per open, not once per failing call', async () => {
     const s2 = withStore({ ...store, saveBattery: () => Promise.reject(new Error('x')), loadBattery: () => Promise.reject(new Error('x')), rememberRom: () => Promise.reject(new Error('x')) });
     await s2.openRom('a.nes', gameA());
