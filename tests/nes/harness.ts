@@ -112,10 +112,10 @@ export function screenText(nes: Nes): string {
 
 // ---- PPU unit-test helpers ------------------------------------------------------------------------------
 
-/** 8 KB of CHR-RAM, vertical mirroring, and a log of A12 notifications. */
+/** 8 KB of CHR-RAM, vertical mirroring, and a count of the filtered A12 rises the PPU reports. */
 export class TestMapper implements Mapper {
   chr = new Uint8Array(0x2000);
-  a12: number[] = [];
+  rises = 0;
   mirror: Mirroring = 'v';
   cpuRead(): number { return -1; }
   cpuWrite(): void {}
@@ -123,7 +123,7 @@ export class TestMapper implements Mapper {
   ppuWrite(a: number, v: number): void { this.chr[a & 0x1fff] = v; }
   mirroring(): Mirroring { return this.mirror; }
   irqLine(): boolean { return false; }
-  onPpuA12(a: number): void { if (this.a12.length < 64) this.a12.push(a); }
+  onA12Rise(): void { this.rises++; }
   batteryRam(): Uint8Array | null { return null; }
   serialize(): Uint8Array { return new Uint8Array(0); }
   deserialize(): void {}

@@ -28,6 +28,7 @@ const SPRITE_LAST = 320;
 const PREFETCH_LAST = 336; // dots 321-336: the first two tiles of the next line
 const COPY_Y_FIRST = 280; // pre-render dots 280-304: vertical scroll bits t -> v. src: ppu.md §2
 const COPY_Y_LAST = 304;
+const A12_FILTER_CPU_CYCLES = 3;
 
 /** Logical nametable (0-3) to 1 KB VRAM bank, by the cartridge's wiring. src: memory-map.md §3 */
 const NAMETABLE_BANK: Record<Mirroring, readonly number[]> = {
@@ -35,7 +36,7 @@ const NAMETABLE_BANK: Record<Mirroring, readonly number[]> = {
 };
 
 const MEM_SIZE = 256 + 4096 + 32; // OAM, VRAM, palette
-const REG_SIZE = 16;
+const REG_SIZE = 17;
 export const PPU_STATE_SIZE = MEM_SIZE + REG_SIZE + BG_STATE_SIZE + SPRITE_STATE_SIZE;
 
 export class Ppu implements FetchBus {
@@ -61,7 +62,12 @@ export class Ppu implements FetchBus {
   private readonly bg = new Background();
   private readonly sprites = new Sprites(this.oam);
   private mapper!: Mapper;
-  private a12: ((a: number) => void) | null = null;
+  // A12 (bit 12 of the pattern-bus address) watcher for the cartridge. `dotClock` counts every dot; the mapper is
+  // told about a rise only when A12 had been low for at least `a12MinLow` dots. src: cartridges-mappers.md §8
+  private dotClock = 0;
+  private a12High = false;
+  private a12LowAt = 0; // dotClock when A12 last went low
+  private readonly a12MinLow: number;
   private readonly dotsPerLine: number;
   private readonly scanlines: number;
   private readonly vblankLine: number;
@@ -79,12 +85,24 @@ export class Ppu implements FetchBus {
     this.oddSkipDot = region.dotsPerLine - 3; // dot 338: see tick()
     this.lastDot = region.dotsPerLine - 1; // (339, 261) -> (0, 0) skips dot 340. src: ppu.md §3 "Odd frame skip"
     this.oddFrameSkip = region.oddFrameSkip;
+    // src: cartridges-mappers.md §8 / https://www.nesdev.org/wiki/MMC3#IRQ_Specifics: the MMC3 ignores a rise unless
+    // A12 was low for three falling edges of M2, i.e. about three CPU cycles.
+    this.a12MinLow = A12_FILTER_CPU_CYCLES * (region.cpuDivider / region.ppuDivider);
+    this.a12LowAt = -this.a12MinLow;
   }
 
   /** Plugs in the cartridge (load, hard reset). */
   attach(mapper: Mapper): void {
     this.mapper = mapper;
-    this.a12 = mapper.onPpuA12 ? mapper.onPpuA12.bind(mapper) : null;
+  }
+
+  /** The pattern bus carries `addr`: tell the cartridge when A12 makes a rise that survived the low-time filter. */
+  private watchA12(addr: number): void {
+    const high = (addr & 0x1000) !== 0;
+    if (high === this.a12High) return;
+    this.a12High = high;
+    if (!high) this.a12LowAt = this.dotClock;
+    else if (this.dotClock - this.a12LowAt >= this.a12MinLow) this.mapper.onA12Rise?.();
   }
 
   /** /NMI is pulled low exactly while the vblank flag and PPUCTRL bit 7 are both set. src: ppu.md §4 */
@@ -96,6 +114,7 @@ export class Ppu implements FetchBus {
 
   /** One PPU dot: advance the beam, then do that dot's work. */
   tick(): void {
+    this.dotClock++;
     let dot = this.dot + 1;
     let line = this.line;
     if (dot === this.dotsPerLine || (dot === this.lastDot && this.skipDot)) {
@@ -212,6 +231,7 @@ export class Ppu implements FetchBus {
         } else {
           out = this.readBuf;
           this.readBuf = a < 0x2000 ? this.pattern(a) : this.nametable(a);
+          if (a >= 0x2000 && !this.renderingNow()) this.watchA12(a); // the address sits on the bus
         }
         this.advance();
         return (this.latch = out);
@@ -240,10 +260,16 @@ export class Ppu implements FetchBus {
         else { this.oam[this.oamAddr] = v; this.oamAddr = (this.oamAddr + 1) & 0xff; }
         break;
       case 5: this.scroll.writeScroll(v); break;
-      case 6: this.scroll.writeAddr(v); break;
+      case 6:
+        this.scroll.writeAddr(v);
+        // The second write puts v on the address bus; with rendering off that can raise A12.
+        // src: https://www.nesdev.org/wiki/MMC3#IRQ_Specifics (the mmc3 tests clock the counter this way)
+        if (!this.scroll.w && !this.renderingNow()) this.watchA12(this.scroll.v);
+        break;
       case 7: {
         const a = this.scroll.v & 0x3fff;
-        if (a < 0x2000) { this.a12?.(a); this.mapper.ppuWrite(a, v); }
+        if (!this.renderingNow()) this.watchA12(a);
+        if (a < 0x2000) this.mapper.ppuWrite(a, v);
         else if (a < 0x3f00) this.vram[this.nameIndex(a)] = v;
         else this.palette[paletteIndex(a)] = v & 0x3f; // 6-bit entries. src: ppu.md §8
         this.advance();
@@ -267,7 +293,11 @@ export class Ppu implements FetchBus {
   private advance(): void {
     const s = this.scroll;
     if (this.renderingNow()) { s.incX(); s.incY(); }
-    else s.v = (s.v + (this.ctrl & CTRL_INC32 ? 32 : 1)) & 0x7fff;
+    else {
+      s.v = (s.v + (this.ctrl & CTRL_INC32 ? 32 : 1)) & 0x7fff;
+      this.watchA12(s.v); // the incremented address goes onto the bus: $0FFF -> $1000 raises A12.
+      // src: https://www.nesdev.org/wiki/MMC3#IRQ_Specifics (mmc3_test_2 3-A12_clocking checks this)
+    }
   }
 
   // ---- PPU memory --------------------------------------------------------------------------------------
@@ -277,9 +307,9 @@ export class Ppu implements FetchBus {
     return this.vram[this.nameIndex(addr)];
   }
 
-  /** $0000-$1FFF: the cartridge's pattern tables. Every such access is reported for A12 watchers (MMC3). */
+  /** $0000-$1FFF: the cartridge's pattern tables. Every such access feeds the A12 watcher (MMC3). */
   pattern(addr: number): number {
-    this.a12?.(addr);
+    this.watchA12(addr);
     return this.mapper.ppuRead(addr);
   }
 
@@ -316,6 +346,8 @@ export class Ppu implements FetchBus {
     this.status = this.oamAddr = this.latch = 0;
     this.scroll.v = 0;
     this.frameReady = this.suppressVbl = this.skipDot = false;
+    this.a12High = false;
+    this.a12LowAt = this.dotClock - this.a12MinLow;
     this.bg.reset();
     this.sprites.reset();
     this.softReset();
@@ -328,7 +360,8 @@ export class Ppu implements FetchBus {
     const s = this.scroll;
     d.setUint16(0, this.line, true); d.setUint16(2, this.dot, true);
     d.setUint16(4, s.v, true); d.setUint16(6, s.t, true); d.setUint8(8, s.x);
-    d.setUint8(9, (+s.w) | (+this.oddFrame << 1) | (+this.suppressVbl << 2) | (+this.skipDot << 3) | (+this.frameReady << 4));
+    d.setUint8(9, (+s.w) | (+this.oddFrame << 1) | (+this.suppressVbl << 2) | (+this.skipDot << 3) | (+this.frameReady << 4) | (+this.a12High << 5));
+    d.setUint8(16, Math.min(255, this.dotClock - this.a12LowAt));
     d.setUint8(10, this.ctrl); d.setUint8(11, this.mask); d.setUint8(12, this.status); d.setUint8(13, this.oamAddr);
     d.setUint8(14, this.readBuf); d.setUint8(15, this.latch);
     this.bg.save(out, MEM_SIZE + REG_SIZE);
@@ -346,7 +379,8 @@ export class Ppu implements FetchBus {
     s.v = d.getUint16(4, true); s.t = d.getUint16(6, true); s.x = d.getUint8(8);
     const f = d.getUint8(9);
     s.w = (f & 1) !== 0; this.oddFrame = (f & 2) !== 0; this.suppressVbl = (f & 4) !== 0;
-    this.skipDot = (f & 8) !== 0; this.frameReady = (f & 16) !== 0;
+    this.skipDot = (f & 8) !== 0; this.frameReady = (f & 16) !== 0; this.a12High = (f & 32) !== 0;
+    this.a12LowAt = this.dotClock - d.getUint8(16);
     this.ctrl = d.getUint8(10); this.setMask(d.getUint8(11)); this.status = d.getUint8(12); this.oamAddr = d.getUint8(13);
     this.readBuf = d.getUint8(14); this.latch = d.getUint8(15);
     this.bg.load(data, MEM_SIZE + REG_SIZE);

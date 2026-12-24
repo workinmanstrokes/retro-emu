@@ -2,9 +2,9 @@
 // src: https://www.nesdev.org/wiki/Instruction_reference (official opcodes, modes)
 // src: https://www.nesdev.org/wiki/CPU_unofficial_opcodes (opcode matrix)
 // src: docs/hardware/nes/cpu-6502.md §3 (addressing modes), §6 (unofficial)
-// 237 opcodes are defined: the 151 official ones and 86 stable unofficial ones.
-// Left undefined (step() throws): the 12 JAM opcodes, which halt the CPU, and
-// the 4 unstable ones (8B 93 9F 9B). See docs/hardware/nes/cpu-6502.md §6.
+// 244 opcodes are defined: the 151 official ones, the stable unofficial ones and the 4 unstable ones (8B 93 9F 9B,
+// emulated with one fixed choice for their analog bits). Left undefined (step() throws): the 12 JAM opcodes,
+// which halt the CPU. See docs/hardware/nes/cpu-6502.md §6.
 
 export const Mode = {
   IMP: 0, ACC: 1, IMM: 2, ZP: 3, ZPX: 4, ZPY: 5, ABS: 6, ABX: 7, ABY: 8,
@@ -23,7 +23,7 @@ export const Op = {
   TYA: 56,
   // unofficial. src: https://www.nesdev.org/wiki/Programming_with_unofficial_opcodes
   ALR: 57, ANC: 58, ARR: 59, AXS: 60, DCP: 61, ISC: 62, LAS: 63, LAX: 64, RLA: 65,
-  RRA: 66, SAX: 67, SLO: 68, SRE: 69, SHX: 70, SHY: 71, LXA: 72,
+  RRA: 66, SAX: 67, SLO: 68, SRE: 69, SHX: 70, SHY: 71, LXA: 72, XAA: 73, AHX: 74, TAS: 75,
 } as const;
 export type OpName = keyof typeof Op;
 
@@ -123,6 +123,9 @@ const UNOFFICIAL: [number, OpName, ModeName][] = [
   // semi-stable: LXA #imm (A = X = (A | magic) & imm, magic $FF) and the SHX/SHY stores.
   // src: https://www.nesdev.org/wiki/CPU_unofficial_opcodes, docs/hardware/nes/cpu-6502.md §6
   [0xab, 'LXA', 'IMM'], [0x9c, 'SHY', 'ABX'], [0x9e, 'SHX', 'ABY'],
+  // unstable, but their timing is fixed and blargg's instr_timing runs them: XAA #imm, AHX (ind),Y / abs,Y, TAS abs,Y.
+  // src: https://www.nesdev.org/wiki/CPU_unofficial_opcodes
+  [0x8b, 'XAA', 'IMM'], [0x93, 'AHX', 'IZY'], [0x9f, 'AHX', 'ABY'], [0x9b, 'TAS', 'ABY'],
 ];
 
 /** Per-opcode info for the disassembler and tests; undefined = not defined yet. */

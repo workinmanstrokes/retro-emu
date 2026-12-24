@@ -32,7 +32,8 @@ class LoggingBus implements CpuBus {
 // - JAM/KIL/STP: these halt the CPU until reset.
 //   src: https://www.nesdev.org/wiki/CPU_unofficial_opcodes (opcode matrix)
 // - the unstable XAA (8B), SHA/AHX (93, 9F) and TAS/SHS (9B): their results depend on analog effects and
-//   differ between chips. (SHY 9C and SHX 9E are emulated and do match the vectors.)
+//   differ between chips. They are emulated (blargg's instr_timing times them) with one fixed choice of the
+//   unstable bits, so their vectors are not compared. (SHY 9C and SHX 9E do match the vectors.)
 //   src: https://www.nesdev.org/wiki/CPU_unofficial_opcodes, docs/hardware/nes/cpu-6502.md §6
 const JAM = [0x02, 0x12, 0x22, 0x32, 0x42, 0x52, 0x62, 0x72, 0x92, 0xb2, 0xd2, 0xf2];
 // - LXA (AB) is emulated with magic $FF, which is what blargg's instr_test-v5 expects; the vectors use $EE.
@@ -47,9 +48,9 @@ test('the opcode table marks exactly the 151 official opcodes', () => {
   expect(OPCODES.filter((o) => o?.official).length).toBe(151);
 });
 
-test('every opcode is defined except the skipped JAM and unstable ones', () => {
+test('every opcode is defined except the JAM ones', () => {
   const undefinedOps = OPCODES.map((o, i) => (o ? -1 : i)).filter((i) => i >= 0);
-  expect(undefinedOps.map(hex)).toEqual([...SKIPPED].sort((a, b) => a - b).map(hex));
+  expect(undefinedOps.map(hex)).toEqual([...JAM].sort((a, b) => a - b).map(hex));
 });
 
 describe('SingleStepTests nes6502', () => {

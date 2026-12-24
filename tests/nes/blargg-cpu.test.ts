@@ -17,12 +17,9 @@ describe('instr_test-v5 (official and unofficial instructions)', () => {
 });
 
 describe('instr_timing', () => {
-  // This ROM is mapper 1 (MMC1) on a 32 KB PRG with CHR-RAM. Reset state of MMC1 maps those 32 KB straight
-  // through ($8000 bank 0, $C000 the last bank) and the test never switches banks, so header-patching it to
-  // NROM is equivalent. Mapper 1 itself arrives in Task 7.
-  const asNrom = (rom: Uint8Array): void => { rom[6] &= 0x0f; };
+  // The ROM is mapper 1 (MMC1) on a 32 KB PRG with CHR-RAM; it runs on the real MMC1.
   test('instr_timing', () => {
-    const r = runBlargg('instr_timing/instr_timing.nes', 3600, asNrom);
+    const r = runBlargg('instr_timing/instr_timing.nes');
     expect(r, r.text).toMatchObject({ status: 0 });
   }, 120_000);
 });

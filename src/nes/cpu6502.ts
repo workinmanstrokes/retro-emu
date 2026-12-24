@@ -164,6 +164,15 @@ export class Cpu6502 {
         // instr_test-v5 03-immediate checks (the SingleStepTests vectors were recorded with $EE).
         this.a = this.x = this.zn((this.a | 0xff) & this.r(this.ea(mode, false)));
         break;
+      // XAA #imm: A = (A | magic) & X & imm; the magic varies by chip, $FF here (as for LXA), so A = X & imm.
+      // src: https://www.nesdev.org/wiki/CPU_unofficial_opcodes (XAA / ANE)
+      case Op.XAA: this.a = this.zn(this.x & this.r(this.ea(mode, false))); break;
+      // AHX (SHA): store A & X & (H + 1), as SHX/SHY do. (ind),Y reads its pointer, abs,Y its operand.
+      case Op.AHX:
+        if (mode === Mode.IZY) { const d = this.fetch(); const lo = this.r(d); this.shWrite(lo, this.r((d + 1) & 0xff), this.y, this.a & this.x); }
+        else this.shStore(this.a & this.x, this.y);
+        break;
+      case Op.TAS: this.s = this.a & this.x; this.shStore(this.s, this.y); break; // S = A & X, then store S & (H + 1)
       case Op.SHY: this.shStore(this.y, this.x); break;
       case Op.SHX: this.shStore(this.x, this.y); break;
       case Op.LAS: { // A = X = S = memory AND S
@@ -327,7 +336,10 @@ export class Cpu6502 {
    * src: https://www.nesdev.org/wiki/CPU_unofficial_opcodes (SHX, SHY), blargg instr_test-v5 07-abs_xy */
   private shStore(reg: number, index: number): void {
     const lo = this.fetch();
-    const hi = this.fetch();
+    this.shWrite(lo, this.fetch(), index, reg);
+  }
+
+  private shWrite(lo: number, hi: number, index: number, reg: number): void {
     const sum = lo + index;
     const dummy = (hi << 8) | (sum & 0xff);
     this.r(dummy); // the unfixed-address read every indexed store makes

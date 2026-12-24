@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
 import { REGIONS } from '../../src/core/region';
 import { Ppu } from '../../src/nes/ppu/ppu';
-import { ROM_DIR, runBlargg, setAddr, TestMapper } from './harness';
+import { ROM_DIR, renderFrame, runBlargg, setAddr, TestMapper } from './harness';
 
 const singles = (dir: string): string[] =>
   readdirSync(join(ROM_DIR, dir)).filter((f) => f.endsWith('.nes')).sort().map((f) => `${dir}/${f}`);
@@ -105,7 +105,33 @@ describe('Ppu registers', () => {
     expect(fb[0]).not.toBe(fb[8]); // tile (1,0) is tile 0: transparent -> backdrop
     expect(fb[8]).toBe(fb[255]);
     expect(fb[0] >>> 24).toBe(0xff);
-    expect(m.a12.length).toBeGreaterThan(0); // pattern fetches notify the mapper
+  });
+
+  test('A12 rises reach the mapper once per line with sprites at $1000, filtered by the low time', () => {
+    const m = new TestMapper();
+    const p = new Ppu(m, REGIONS.ntsc, () => {});
+    p.cpuWrite(0, 0x08); // sprite pattern table $1000, background $0000
+    p.cpuWrite(1, 0x18); // background and sprites on
+    renderFrame(p);
+    m.rises = 0;
+    p.frameReady = false;
+    while (!p.frameReady) p.tick(); // one whole frame, from (0, 0)
+    expect(m.rises).toBe(241); // every line that fetches sprites: 240 visible + the pre-render line
+  });
+
+  test('A12 toggled through $2006 counts only after enough low time', () => {
+    const m = new TestMapper();
+    const p = new Ppu(m, REGIONS.ntsc, () => {});
+    setAddr(p, 0x1000); // A12 high (rises from the long-low power-on state)
+    expect(m.rises).toBe(1);
+    setAddr(p, 0x0000);
+    for (let i = 0; i < 20; i++) p.tick(); // low for 20 dots: enough
+    setAddr(p, 0x1000);
+    expect(m.rises).toBe(2);
+    setAddr(p, 0x0000);
+    for (let i = 0; i < 4; i++) p.tick(); // low for 4 dots: a glitch, filtered
+    setAddr(p, 0x1000);
+    expect(m.rises).toBe(2);
   });
 
   test('serialize/deserialize round-trips', () => {

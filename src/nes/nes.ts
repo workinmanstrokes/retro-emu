@@ -32,8 +32,7 @@ export class Nes implements Core {
     if ('error' in mapper) return { ok: false, error: mapper.error }; // nothing below runs: the old game keeps going
     this.cart = parsed.cart;
     this.id = parsed.cart.romId;
-    this.attach(mapper);
-    this.reset(true);
+    this.powerCycle(mapper, null);
     const c = parsed.cart;
     const chr = c.chr.length ? `${c.chr.length / 1024} KB CHR` : `${c.chrRamSize / 1024} KB CHR-RAM`;
     const mirror = { h: 'horizontal', v: 'vertical', single0: 'single-screen', single1: 'single-screen', four: 'four-screen' }[c.mirroring];
@@ -45,18 +44,25 @@ export class Nes implements Core {
     this.ppu.attach(mapper);
   }
 
+  /** Power-on with a fresh cartridge state; `saved` is the battery RAM to carry across (a hard reset). */
+  private powerCycle(mapper: Mapper, saved: Uint8Array | null): void {
+    this.attach(mapper);
+    if (saved) mapper.batteryRam()?.set(saved);
+    this.haltState = null;
+    this.bus.powerOn();
+    Object.assign(this.cpu, { a: 0, x: 0, y: 0, s: 0, p: 0x24, pc: 0, cycles: 0 });
+    this.cpu.reset();
+  }
+
   /** Soft reset is the console's reset button (RAM and cartridge RAM survive); hard is power-cycling. */
   reset(hard: boolean): void {
     if (!this.cart) return;
     this.haltState = null;
     if (hard) {
-      const saved = this.bus.mapper?.batteryRam()?.slice();
       const fresh = createMapper(this.cart);
       if ('error' in fresh) return;
-      this.attach(fresh);
-      if (saved) fresh.batteryRam()?.set(saved);
-      this.bus.powerOn();
-      Object.assign(this.cpu, { a: 0, x: 0, y: 0, s: 0, p: 0x24, pc: 0, cycles: 0 });
+      this.powerCycle(fresh, this.bus.mapper?.batteryRam()?.slice() ?? null);
+      return;
     } else {
       this.ppu.softReset();
       this.bus.apu.softReset();
