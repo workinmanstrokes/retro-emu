@@ -1,6 +1,6 @@
 # Agent hand-off guide
 
-Read by every coding agent that works here: Claude Code, Antigravity (Gemini), Codex (GPT) and Muse (Meta).
+Read by every coding agent that works here: Claude Code, Antigravity (Gemini), Codex (GPT), Hermes Agent and Muse (Meta).
 The shared rules in your global instructions file (Hindsight memory, Obsidian vault) still apply.
 
 ## This project
