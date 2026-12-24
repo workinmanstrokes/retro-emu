@@ -1,8 +1,8 @@
 // The 2C02 PPU, one dot per tick(): frame timing, the CPU-facing registers, PPU memory (nametables via the
-// cartridge's mirroring, palette RAM), the vblank flag and /NMI, and the background pipeline.
-// Sprites (evaluation, fetches with real OAM data, sprite 0 hit, overflow) are Task 7: they slot into
-// `spriteFetch` and `pixel`. Timing comes from the RegionTiming passed in, never from literals.
-// src: docs/hardware/nes/ppu.md (§1 registers, §2 scrolling, §3 frame timing, §4 vblank/NMI, §6, §8)
+// cartridge's mirroring, palette RAM), the vblank flag and /NMI, and the pixel mux of the background
+// (background.ts) and sprite (sprites.ts) pipelines, with sprite 0 hit and the overflow flag.
+// Timing comes from the RegionTiming passed in, never from literals.
+// src: docs/hardware/nes/ppu.md (§1 registers, §2 scrolling, §3 frame timing, §4 vblank/NMI, §5, §6, §8)
 // src: docs/hardware/nes/ppu-nmi-timing.md, docs/hardware/nes/memory-map.md §3 (PPU memory map)
 // src: https://www.nesdev.org/wiki/PPU_rendering, https://www.nesdev.org/wiki/PPU_frame_timing,
 //      https://www.nesdev.org/wiki/NMI
@@ -12,9 +12,10 @@ import type { Mapper } from '../mappers/mapper';
 import { Background, BG_STATE_SIZE, type FetchBus } from './background';
 import { PALETTE_ABGR } from './palette';
 import {
-  CTRL_INC32, CTRL_NMI, CTRL_SPRITE_16, CTRL_SPRITE_TABLE, MASK_BG, MASK_BG_LEFT, MASK_GREY, MASK_RENDER,
-  Scroll, STATUS_VBLANK,
+  CTRL_INC32, CTRL_NMI, MASK_BG, MASK_BG_LEFT, MASK_GREY, MASK_RENDER, MASK_SPRITE_LEFT, MASK_SPRITES,
+  Scroll, STATUS_OVERFLOW, STATUS_SPRITE0, STATUS_VBLANK,
 } from './registers';
+import { EVAL_CLEARED, SPR_BEHIND, SPR_ZERO, SPRITE_FIRST, SPRITE_STATE_SIZE, Sprites } from './sprites';
 
 export const WIDTH = 256;
 export const HEIGHT = 240; // visible lines 0-239; line 240 is post-render. src: ppu.md §3
@@ -22,7 +23,7 @@ export const HEIGHT = 240; // visible lines 0-239; line 240 is post-render. src:
 // Dot numbers of the fetch schedule within a line. They are the 2C02's pipeline, the same in every region.
 // src: ppu.md §3 "What happens on each dot of a visible scanline"
 const BG_LAST = 256; // dots 1-256: tiles for this line
-const SPRITE_FIRST = 257; // dots 257-320: sprite fetches for the next line; OAMADDR held at 0
+// dots 257-320 (SPRITE_FIRST..SPRITE_LAST): sprite fetches for the next line; OAMADDR held at 0
 const SPRITE_LAST = 320;
 const PREFETCH_LAST = 336; // dots 321-336: the first two tiles of the next line
 const COPY_Y_FIRST = 280; // pre-render dots 280-304: vertical scroll bits t -> v. src: ppu.md §2
@@ -35,7 +36,7 @@ const NAMETABLE_BANK: Record<Mirroring, readonly number[]> = {
 
 const MEM_SIZE = 256 + 4096 + 32; // OAM, VRAM, palette
 const REG_SIZE = 16;
-export const PPU_STATE_SIZE = MEM_SIZE + REG_SIZE + BG_STATE_SIZE;
+export const PPU_STATE_SIZE = MEM_SIZE + REG_SIZE + BG_STATE_SIZE + SPRITE_STATE_SIZE;
 
 export class Ppu implements FetchBus {
   readonly oam = new Uint8Array(256);
@@ -58,6 +59,7 @@ export class Ppu implements FetchBus {
   private skipDot = false; // this pre-render line ends at dot 339 (odd frame, rendering on at dot 338)
   private readonly scroll = new Scroll();
   private readonly bg = new Background();
+  private readonly sprites = new Sprites(this.oam);
   private mapper!: Mapper;
   private a12: ((a: number) => void) | null = null;
   private readonly dotsPerLine: number;
@@ -137,13 +139,16 @@ export class Ppu implements FetchBus {
     const bg = this.bg;
     if (dot === 0) return; // idle
     if (dot <= BG_LAST) {
-      if (visible) this.pixel(dot - 1);
+      if (visible) {
+        this.pixel(dot - 1);
+        if (dot >= EVAL_CLEARED && this.sprites.evaluate(dot, this.line, this.ctrl)) this.status |= STATUS_OVERFLOW;
+      }
       bg.step(dot, this.scroll, this.ctrl, this);
       if (dot === BG_LAST) this.scroll.incY();
     } else if (dot <= SPRITE_LAST) {
       if (dot === SPRITE_FIRST) this.scroll.copyX();
       this.oamAddr = 0; // src: ppu.md §1 OAMADDR ("forced to 0 during dots 257-320")
-      this.spriteFetch(dot);
+      this.sprites.fetch(dot, this.line, this.ctrl, this.scroll.v, !visible, this);
     } else if (dot <= PREFETCH_LAST) {
       bg.step(dot, this.scroll, this.ctrl, this);
     } else if (dot === PREFETCH_LAST + 1) {
@@ -153,24 +158,26 @@ export class Ppu implements FetchBus {
     }
   }
 
-  /** Dots 257-320: 8 slots x 8 dots (two garbage nametable reads, pattern low, pattern high).
-   * Until Task 7 fills secondary OAM, every slot is empty, and empty slots fetch tile $FF; the pattern reads
-   * still happen, so the mapper sees A12 rise here (MMC3's scanline counter depends on it).
-   * src: ppu.md §3 dot table, §5 "Sprite evaluation" step 4 */
-  private spriteFetch(dot: number): void {
-    const phase = (dot - SPRITE_FIRST) & 7;
-    if (phase === 4 || phase === 6) {
-      const base = this.ctrl & CTRL_SPRITE_16 ? 0x1000 | (0xfe << 4) : ((this.ctrl & CTRL_SPRITE_TABLE) << 9) | (0xff << 4);
-      this.pattern(base + (phase === 6 ? 8 : 0));
-    }
-  }
-
-  /** One background pixel into the framebuffer. Task 7 adds the sprite pixel and priority mux here.
-   * src: ppu.md §6 (left-column mask, palette lookup), §8 (greyscale) */
+  /** One pixel into the framebuffer: background and sprite pixels (each masked in the left 8 columns by its
+   * PPUMASK bit), the priority mux, and sprite 0 hit.
+   * src: ppu.md §5 (priority, "Sprite 0 hit" exclusions), §6 (mux, left-column mask), §8 (greyscale);
+   * https://www.nesdev.org/wiki/PPU_rendering#Drawing_overview (priority multiplexer decision table),
+   * https://www.nesdev.org/wiki/PPU_OAM#Sprite_0_hits */
   private pixel(x: number): void {
     const m = this.mask;
     let p = 0;
     if ((m & MASK_BG) !== 0 && (x >= 8 || (m & MASK_BG_LEFT) !== 0)) p = this.bg.pixel(x, this.scroll.x);
+    if ((m & MASK_SPRITES) !== 0 && (x >= 8 || (m & MASK_SPRITE_LEFT) !== 0)) {
+      const s = this.sprites.pixel(x);
+      if (s !== 0) {
+        if (p === 0) p = s & 0x1f;
+        else {
+          // Both opaque. Hit needs both layers drawn here (already true), and never at x = 255.
+          if ((s & SPR_ZERO) !== 0 && x !== 255) this.status |= STATUS_SPRITE0;
+          if ((s & SPR_BEHIND) === 0) p = s & 0x1f;
+        }
+      }
+    }
     this.framebuffer[this.line * WIDTH + x] = PALETTE_ABGR[this.palette[p] & this.colourMask];
   }
 
@@ -225,9 +232,12 @@ export class Ppu implements FetchBus {
       }
       case 1: this.setMask(v); break;
       case 3: this.oamAddr = v; break;
-      case 4: // while rendering, OAMDATA writes do not reach OAM. src: ppu.md §1 OAMADDR/OAMDATA
-        if (!this.renderingNow()) this.oam[this.oamAddr] = v;
-        this.oamAddr = (this.oamAddr + 1) & 0xff;
+      case 4:
+        // While rendering, OAMDATA writes do not reach OAM, and the address takes a glitchy increment that
+        // bumps only its high 6 bits (the sprite number n), i.e. +4. src: ppu.md §1 OAMADDR/OAMDATA;
+        // https://www.nesdev.org/wiki/PPU_registers#OAMDATA_-_Sprite_RAM_data_($2004_read/write)
+        if (this.renderingNow()) this.oamAddr = (this.oamAddr + 4) & 0xff;
+        else { this.oam[this.oamAddr] = v; this.oamAddr = (this.oamAddr + 1) & 0xff; }
         break;
       case 5: this.scroll.writeScroll(v); break;
       case 6: this.scroll.writeAddr(v); break;
@@ -307,6 +317,7 @@ export class Ppu implements FetchBus {
     this.scroll.v = 0;
     this.frameReady = this.suppressVbl = this.skipDot = false;
     this.bg.reset();
+    this.sprites.reset();
     this.softReset();
   }
 
@@ -321,6 +332,7 @@ export class Ppu implements FetchBus {
     d.setUint8(10, this.ctrl); d.setUint8(11, this.mask); d.setUint8(12, this.status); d.setUint8(13, this.oamAddr);
     d.setUint8(14, this.readBuf); d.setUint8(15, this.latch);
     this.bg.save(out, MEM_SIZE + REG_SIZE);
+    this.sprites.save(out, MEM_SIZE + REG_SIZE + BG_STATE_SIZE);
     return out;
   }
 
@@ -338,6 +350,7 @@ export class Ppu implements FetchBus {
     this.ctrl = d.getUint8(10); this.setMask(d.getUint8(11)); this.status = d.getUint8(12); this.oamAddr = d.getUint8(13);
     this.readBuf = d.getUint8(14); this.latch = d.getUint8(15);
     this.bg.load(data, MEM_SIZE + REG_SIZE);
+    this.sprites.load(data, MEM_SIZE + REG_SIZE + BG_STATE_SIZE);
   }
 }
 

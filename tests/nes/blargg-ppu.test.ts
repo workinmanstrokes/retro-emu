@@ -4,10 +4,8 @@ import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
 import { REGIONS } from '../../src/core/region';
-import type { Mirroring } from '../../src/nes/cartridge';
-import type { Mapper } from '../../src/nes/mappers/mapper';
 import { Ppu } from '../../src/nes/ppu/ppu';
-import { ROM_DIR, runBlargg } from './harness';
+import { ROM_DIR, runBlargg, setAddr, TestMapper } from './harness';
 
 const singles = (dir: string): string[] =>
   readdirSync(join(ROM_DIR, dir)).filter((f) => f.endsWith('.nes')).sort().map((f) => `${dir}/${f}`);
@@ -20,25 +18,6 @@ describe('ppu_vbl_nmi', () => {
     }, 60_000);
   }
 });
-
-/** 8 KB of CHR-RAM, vertical mirroring, and a log of A12 notifications. */
-class TestMapper implements Mapper {
-  chr = new Uint8Array(0x2000);
-  a12: number[] = [];
-  mirror: Mirroring = 'v';
-  cpuRead(): number { return -1; }
-  cpuWrite(): void {}
-  ppuRead(a: number): number { return this.chr[a & 0x1fff]; }
-  ppuWrite(a: number, v: number): void { this.chr[a & 0x1fff] = v; }
-  mirroring(): Mirroring { return this.mirror; }
-  irqLine(): boolean { return false; }
-  onPpuA12(a: number): void { if (this.a12.length < 64) this.a12.push(a); }
-  batteryRam(): Uint8Array | null { return null; }
-  serialize(): Uint8Array { return new Uint8Array(0); }
-  deserialize(): void {}
-}
-
-const setAddr = (p: Ppu, a: number): void => { p.cpuWrite(6, a >> 8); p.cpuWrite(6, a & 0xff); };
 
 describe('Ppu registers', () => {
   test('$2007 reads go through the read buffer; palette reads are immediate', () => {

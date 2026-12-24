@@ -4,7 +4,10 @@
 import { readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import type { Mirroring } from '../../src/nes/cartridge';
+import type { Mapper } from '../../src/nes/mappers/mapper';
 import { Nes } from '../../src/nes/nes';
+import type { Ppu } from '../../src/nes/ppu/ppu';
 
 export const ROM_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..', 'roms', 'cache', 'nes-test-roms');
 
@@ -105,4 +108,42 @@ export function screenText(nes: Nes): string {
   }
   while (rows.length && rows[rows.length - 1] === '') rows.pop();
   return rows.join('\n');
+}
+
+// ---- PPU unit-test helpers ------------------------------------------------------------------------------
+
+/** 8 KB of CHR-RAM, vertical mirroring, and a log of A12 notifications. */
+export class TestMapper implements Mapper {
+  chr = new Uint8Array(0x2000);
+  a12: number[] = [];
+  mirror: Mirroring = 'v';
+  cpuRead(): number { return -1; }
+  cpuWrite(): void {}
+  ppuRead(a: number): number { return this.chr[a & 0x1fff]; }
+  ppuWrite(a: number, v: number): void { this.chr[a & 0x1fff] = v; }
+  mirroring(): Mirroring { return this.mirror; }
+  irqLine(): boolean { return false; }
+  onPpuA12(a: number): void { if (this.a12.length < 64) this.a12.push(a); }
+  batteryRam(): Uint8Array | null { return null; }
+  serialize(): Uint8Array { return new Uint8Array(0); }
+  deserialize(): void {}
+}
+
+/** $2006 twice: v = t = a. */
+export const setAddr = (p: Ppu, a: number): void => { p.cpuWrite(6, a >> 8); p.cpuWrite(6, a & 0xff); };
+
+/** $2007 writes from `a` on (PPUCTRL increment must be 1). */
+export function poke(p: Ppu, a: number, ...bytes: number[]): void {
+  setAddr(p, a);
+  for (const b of bytes) p.cpuWrite(7, b);
+}
+
+/** Runs to the end of the next complete frame (the first may start mid-frame), leaving the beam at (0, 0). */
+export function renderFrame(p: Ppu): void {
+  for (let i = 0; i < 2; i++) { p.frameReady = false; while (!p.frameReady) p.tick(); }
+}
+
+/** Ticks until the beam is at (line, dot). */
+export function runTo(p: Ppu, line: number, dot: number): void {
+  while (p.line !== line || p.dot !== dot) p.tick();
 }
