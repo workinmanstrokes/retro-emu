@@ -1,6 +1,7 @@
 // Shell entry point.
 import './shell/styles.css';
 import { boot } from './shell/app';
+import { registerServiceWorker } from './shell/pwa';
 
 const root = document.getElementById('app');
 if (root) {
@@ -9,3 +10,5 @@ if (root) {
     root.className = 'boot-error';
   });
 }
+
+registerServiceWorker();
