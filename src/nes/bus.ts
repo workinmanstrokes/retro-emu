@@ -15,7 +15,7 @@
 // and 2-nmi_and_brk; 3 fails ppu_vbl_nmi 05-08 and 3-nmi_and_irq. src: docs/hardware/nes/ppu-nmi-timing.md
 // src: docs/hardware/nes/memory-map.md §1, §2 (open bus), §4 (OAM DMA); docs/hardware/nes/controllers.md
 import { REGIONS } from '../core/region';
-import { ApuFrame } from './apu-frame';
+import { Apu } from './apu/apu';
 import type { CpuBus } from './cpu6502';
 import { Controllers } from './controller';
 import type { Mapper } from './mappers/mapper';
@@ -47,7 +47,9 @@ export class Bus implements CpuBus {
   /** A falling edge on /NMI happened during the current cycle (the PPU's onNmi). */
   private nmiEdge = false;
   readonly ppu = new Ppu(NO_CART, REGIONS.ntsc, () => { this.nmiEdge = true; });
-  readonly apu = new ApuFrame();
+  /** The APU's combined IRQ line (frame counter or DMC), driven by its onIrq callback. */
+  private apuIrq = false;
+  readonly apu = new Apu(REGIONS.ntsc, (a) => this.access(a), (on) => { this.apuIrq = on; });
   readonly pads = new Controllers();
   mapper: Mapper | null = null;
   sink: InterruptSink | null = null;
@@ -88,10 +90,11 @@ export class Bus implements CpuBus {
     this.nmiEdge = false;
     if (!this.sink) return;
     if (edge) this.sink.nmi();
-    this.sink.irq(this.apu.irqFlag || (this.mapper?.irqLine() ?? false));
+    this.sink.irq(this.apuIrq || (this.mapper?.irqLine() ?? false));
   }
 
   read(addr: number): number {
+    if (this.apu.dmcDmaPending) this.dmcStall(addr);
     this.tickBefore();
     const v = this.access(addr);
     this.tickAfter();
@@ -99,12 +102,12 @@ export class Bus implements CpuBus {
   }
 
   write(addr: number, v: number): void {
-    const index = this.cycles; // the cycle number of this write, for the $4017 parity
+    const get = this.isGetCycle(); // this write's parity, for the $4017 delay
     this.tickBefore();
     this.lastBus = v;
     if (addr < 0x2000) this.ram[addr & 0x7ff] = v;
     else if (addr < 0x4000) this.ppu.cpuWrite(addr, v);
-    else if (addr < 0x4020) this.ioWrite(addr, v, index);
+    else if (addr < 0x4020) this.ioWrite(addr, v, get);
     else this.mapper?.cpuWrite(addr, v);
     this.tickAfter();
   }
@@ -115,7 +118,7 @@ export class Bus implements CpuBus {
     if (addr < 0x2000) v = this.ram[addr & 0x7ff];
     else if (addr < 0x4000) v = this.ppu.cpuRead(addr);
     else if (addr < 0x4020) {
-      if (addr === 0x4015) return (this.apu.readStatus() & 0xdf) | (this.lastBus & 0x20); // the CPU's own bus: lastBus untouched
+      if (addr === 0x4015) return (this.apu.cpuRead(0x4015) & 0xdf) | (this.lastBus & 0x20); // the CPU's own bus: lastBus untouched
       if (addr === 0x4016 || addr === 0x4017) v = (this.lastBus & 0xe0) | this.pads.read((addr & 1) as 0 | 1); // bits 7-5 open bus
       else v = this.lastBus;
     } else {
@@ -126,10 +129,31 @@ export class Bus implements CpuBus {
     return v;
   }
 
-  private ioWrite(addr: number, v: number, index: number): void {
+  private ioWrite(addr: number, v: number, get: boolean): void {
     if (addr === 0x4014) this.oamDma(v);
     else if (addr === 0x4016) this.pads.write(v);
-    else this.apu.write(addr, v, (index & 1) === GET_PARITY); // $4000-$4013, $4015, $4017; the rest of the APU arrives in Task 8
+    else this.apu.cpuWrite(addr, v, get); // $4000-$4013, $4015, $4017
+  }
+
+  /** The DMC's DMA steals the CPU's next read cycle: halt (the read repeats), a dummy cycle, an alignment cycle if
+   * the fetch would otherwise land on a put cycle, then the fetch on a get cycle: 3 or 4 cycles. Registers with
+   * read side effects see the repeated reads (the controller double-read glitch). It only starts on a read, so a
+   * write (or the writes of an interrupt sequence) delays it. The CPU's own read follows.
+   * src: docs/hardware/nes/memory-map.md �5, https://www.nesdev.org/wiki/DMA#DMC_DMA */
+  private dmcStall(addr: number): void {
+    const sideEffects = addr >= 0x2000 && addr < 0x4020;
+    for (let i = 0; i < 2 || !this.isGetCycle(); i++) { // halt, dummy, then align
+      this.tickBefore();
+      if (sideEffects) this.access(addr);
+      this.tickAfter();
+    }
+    this.dmcFetchCycle();
+  }
+
+  private dmcFetchCycle(): void {
+    this.tickBefore();
+    this.apu.dmcFetch();
+    this.tickAfter();
   }
 
   /** $4014: halt, an alignment cycle if the copy would otherwise start on a put cycle, then 256 x (read, write
@@ -140,6 +164,10 @@ export class Bus implements CpuBus {
     if (!this.isGetCycle()) this.tick(); // alignment (same as index being odd)
     const base = page << 8;
     for (let i = 0; i < 256; i++) {
+      if (this.apu.dmcDmaPending) { // a DMC fetch takes this get cycle; one idle cycle re-aligns: 2 extra in all
+        this.dmcFetchCycle();
+        this.tick();
+      }
       this.tickBefore();
       const byte = this.access(base | i);
       this.tickAfter();
@@ -163,7 +191,8 @@ export class Bus implements CpuBus {
     this.cycles = 0;
     this.nmiEdge = false;
     this.ppu.powerOn();
-    this.apu.reset();
+    this.apuIrq = false;
+    this.apu.powerOn();
   }
 
   serialize(): Uint8Array {

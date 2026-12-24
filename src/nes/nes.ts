@@ -59,7 +59,7 @@ export class Nes implements Core {
       Object.assign(this.cpu, { a: 0, x: 0, y: 0, s: 0, p: 0x24, pc: 0, cycles: 0 });
     } else {
       this.ppu.softReset();
-      this.bus.apu.reset();
+      this.bus.apu.softReset();
     }
     this.cpu.reset();
   }
@@ -86,8 +86,8 @@ export class Nes implements Core {
   }
 
   frame(): Frame { return this.screen; } // the PPU's framebuffer, drawn in place
-  setSampleRate(_hz: number): void { /* audio arrives with the APU */ }
-  drainAudio(_out: Float32Array): number { return 0; }
+  setSampleRate(hz: number): void { this.bus.apu.setSampleRate(hz); }
+  drainAudio(out: Float32Array): number { return this.bus.apu.drain(out); }
   setButtons(port: 0 | 1, mask: number): void { this.bus.pads.setButtons(port, mask); }
   romId(): number { return this.id; }
   batteryRam(): Uint8Array | null { return this.bus.mapper?.batteryRam() ?? null; }

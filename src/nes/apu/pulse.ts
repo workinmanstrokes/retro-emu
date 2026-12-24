@@ -1,0 +1,103 @@
+// Pulse channels ($4000-$4007). src: https://www.nesdev.org/wiki/APU_Pulse, docs/hardware/nes/apu.md §4
+import { Envelope, LENGTHS, type StateReader, type StateWriter } from './common';
+
+// Duty waveforms stepped 0..7. src: https://www.nesdev.org/wiki/APU_Pulse (duty table, "0 1 0 0 0 0 0 0" etc.)
+const DUTY = [
+  0, 1, 0, 0, 0, 0, 0, 0,
+  0, 1, 1, 0, 0, 0, 0, 0,
+  0, 1, 1, 1, 1, 0, 0, 0,
+  1, 0, 0, 1, 1, 1, 1, 1,
+];
+
+export class Pulse {
+  readonly env = new Envelope();
+  length = 0;
+  enabled = false;
+  /** The channel's current output (0-15), refreshed whenever one of its inputs changes. */
+  output = 0;
+  private duty = 0;
+  private period = 0;
+  private timer = 0;
+  private seq = 0;
+  private sweepEnabled = false;
+  private sweepPeriod = 0;
+  private sweepNegate = false;
+  private sweepShift = 0;
+  private sweepDiv = 0;
+  private sweepReload = false;
+  /** src: https://www.nesdev.org/wiki/APU_Pulse#Sweep_unit: pulse 1 negates by one's complement. */
+  constructor(private readonly onesComplement: boolean) {}
+
+  write(reg: number, v: number): void {
+    switch (reg) {
+      case 0: this.duty = v >> 6; this.env.write(v); break;
+      case 1:
+        this.sweepEnabled = (v & 0x80) !== 0;
+        this.sweepPeriod = (v >> 4) & 7;
+        this.sweepNegate = (v & 8) !== 0;
+        this.sweepShift = v & 7;
+        this.sweepReload = true;
+        break;
+      case 2: this.period = (this.period & 0x700) | v; break;
+      case 3:
+        this.period = (this.period & 0xff) | ((v & 7) << 8);
+        if (this.enabled) this.length = LENGTHS[v >> 3];
+        this.seq = 0; // restarts the sequencer, not the timer
+        this.env.start = true;
+        break;
+    }
+    this.refresh();
+  }
+
+  setEnabled(on: boolean): void {
+    this.enabled = on;
+    if (!on) this.length = 0;
+    this.refresh();
+  }
+
+  private target(): number {
+    const change = this.period >> this.sweepShift;
+    const t = this.sweepNegate ? this.period - change - (this.onesComplement ? 1 : 0) : this.period + change;
+    return t < 0 ? 0 : t;
+  }
+
+  private muted(): boolean { return this.period < 8 || this.target() > 0x7ff; }
+
+  /** Every APU cycle (2 CPU cycles). */
+  clockTimer(): void {
+    if (this.timer === 0) {
+      this.timer = this.period;
+      this.seq = (this.seq + 1) & 7;
+      this.refresh();
+    } else this.timer--;
+  }
+
+  clockQuarter(): void { this.env.clock(); this.refresh(); }
+
+  clockHalf(): void {
+    if (this.length > 0 && !this.env.loop) this.length--;
+    if (this.sweepDiv === 0 && this.sweepEnabled && this.sweepShift > 0 && !this.muted()) this.period = this.target();
+    if (this.sweepDiv === 0 || this.sweepReload) {
+      this.sweepDiv = this.sweepPeriod;
+      this.sweepReload = false;
+    } else this.sweepDiv--;
+    this.refresh();
+  }
+
+  private refresh(): void {
+    this.output = this.length === 0 || DUTY[(this.duty << 3) | this.seq] === 0 || this.muted() ? 0 : this.env.out();
+  }
+
+  save(w: StateWriter): void {
+    this.env.save(w);
+    w.i(this.length); w.b(this.enabled); w.i(this.duty); w.i(this.period); w.i(this.timer); w.i(this.seq);
+    w.b(this.sweepEnabled); w.i(this.sweepPeriod); w.b(this.sweepNegate); w.i(this.sweepShift); w.i(this.sweepDiv); w.b(this.sweepReload);
+  }
+
+  load(r: StateReader): void {
+    this.env.load(r);
+    this.length = r.i(); this.enabled = r.b(); this.duty = r.i(); this.period = r.i(); this.timer = r.i(); this.seq = r.i();
+    this.sweepEnabled = r.b(); this.sweepPeriod = r.i(); this.sweepNegate = r.b(); this.sweepShift = r.i(); this.sweepDiv = r.i(); this.sweepReload = r.b();
+    this.refresh();
+  }
+}
