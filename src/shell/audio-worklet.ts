@@ -24,7 +24,10 @@ class RingProcessor extends AudioWorkletProcessor {
     this.ring = header && data ? AudioRing.over(header, data) : AudioRing.create(false);
     this.port.onmessage = (e: MessageEvent): void => {
       const m = e.data;
-      if (m.t === 'push') this.ring.write(m.samples, m.samples.length);
+      if (m.t === 'push') {
+        this.ring.write(m.samples, m.n);
+        this.port.postMessage({ t: 'return', samples: m.samples }, [m.samples.buffer]); // hand the buffer back for reuse
+      }
       else if (m.t === 'clear') this.ring.clear();
     };
   }

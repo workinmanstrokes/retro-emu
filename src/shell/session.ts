@@ -3,7 +3,9 @@
 import type { Core } from '../core/core';
 import type { Store } from './storage';
 
-export interface Notice { kind: 'info' | 'error'; text: string }
+export interface Notice { kind: 'info' | 'warn' | 'error'; text: string }
+
+export const STORAGE_WARNING = 'Saved games are unavailable on this device right now.';
 interface Pace { readonly running: boolean; start(): void; pause(): void }
 
 export class Session {
@@ -25,29 +27,38 @@ export class Session {
     if (b?.ram) await this.store.saveBattery(b.id, b.ram);
   }
 
+  /** Runs a storage call; a failure (disk full, blocked, private mode) is remembered, never thrown. */
+  private async soft<T>(failed: { v: boolean }, fn: () => Promise<T>): Promise<T | undefined> {
+    try { return await fn(); } catch { failed.v = true; return undefined; }
+  }
+
   async openRom(name: string, bytes: Uint8Array): Promise<boolean> {
+    const failed = { v: false }; // storage trouble is a warning: the game still opens
+    await this.soft(failed, () => this.flushBattery());
+    const wasRunning = this.pace.running;
+    this.pace.pause();
+    let r: ReturnType<Core['load']>;
     try {
-      await this.flushBattery();
-      const wasRunning = this.pace.running;
-      this.pace.pause();
-      const r = this.core.load(bytes);
-      if (!r.ok) {
-        if (wasRunning) this.pace.start(); // the old game is still loaded and keeps going
-        this.notify({ kind: 'error', text: r.error });
-        return false;
-      }
-      this.hasGame = true;
-      const saved = await this.store.loadBattery(this.core.romId());
-      if (saved) this.core.loadBatteryRam(saved);
-      await this.store.rememberRom(name, bytes);
-      this.pace.start();
-      this.notify({ kind: 'info', text: `Loaded ${name}.` });
-      this.onLoaded?.(name, r.detail);
-      return true;
+      r = this.core.load(bytes);
     } catch (e) {
+      if (wasRunning) this.pace.start();
       this.notify({ kind: 'error', text: `Couldn't open that file: ${e instanceof Error ? e.message : String(e)}` });
       return false;
     }
+    if (!r.ok) {
+      if (wasRunning) this.pace.start(); // the old game is still loaded and keeps going
+      this.notify({ kind: 'error', text: r.error });
+      return false;
+    }
+    this.hasGame = true;
+    const saved = await this.soft(failed, () => this.store.loadBattery(this.core.romId()));
+    if (saved) this.core.loadBatteryRam(saved);
+    await this.soft(failed, () => this.store.rememberRom(name, bytes));
+    this.pace.start();
+    this.notify({ kind: 'info', text: `Loaded ${name}.` });
+    this.onLoaded?.(name, r.detail);
+    if (failed.v) this.notify({ kind: 'warn', text: STORAGE_WARNING });
+    return true;
   }
 
   async openRecent(id: string): Promise<boolean> {

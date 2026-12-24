@@ -24,17 +24,46 @@ describe('pacing', () => {
       step();
       const frames = audio.buffered() / frameSamples(audio);
       expect(frames, `tick ${i}`).toBeGreaterThanOrEqual(2 - 1e-6);
-      expect(frames, `tick ${i}`).toBeLessThanOrEqual(4);
+      expect(frames, `tick ${i}`).toBeLessThanOrEqual(4.01); // the very first tick fills an empty queue with 3 frames
     }
     expect(core.frames).toBeGreaterThan(595); // about one emulated frame per tick, not more
     expect(core.frames).toBeLessThan(606);
   });
 
-  test('never runs more than 2 frames in one animation tick', () => {
+  test('never runs more than 3 frames in one animation tick, and a steady 60 Hz never needs a 3rd (the first tick, into an empty queue, may)', () => {
     let most = 0;
     for (let i = 0; i < 100; i++) most = Math.max(most, step(i % 7 === 0 ? 200 : FRAME_MS));
-    expect(most).toBe(2);
+    expect(most).toBe(3);
+    for (let i = 0; i < 5; i++) step(); // settle
+    let steady = 0;
+    for (let i = 0; i < 300; i++) steady = Math.max(steady, step());
+    expect(steady).toBeLessThanOrEqual(2);
   });
+
+  test('a 3rd frame only runs when less than one frame of audio was queued at the start of the tick', () => {
+    const orig = core.runFrame.bind(core);
+    let inTick = 0, thirds = 0;
+    const origTick = sched.tick.bind(sched);
+    sched.tick = () => { inTick = 0; return origTick(); };
+    let startLevel = 0;
+    sched.tick = () => { inTick = 0; startLevel = audio.buffered() / frameSamples(audio); return origTick(); };
+    core.runFrame = () => { inTick++; if (inTick === 3) { thirds++; expect(startLevel).toBeLessThan(1); } orig(); };
+    for (let i = 0; i < 200; i++) step(i % 5 === 0 ? 120 : FRAME_MS);
+    expect(thirds).toBeGreaterThan(0);
+  });
+
+  for (const hz of [30, 60, 120, 144]) {
+    test(`${hz} Hz ticks: pace is right and underruns stop after warm-up`, () => {
+      const ms = 1000 / hz;
+      for (let i = 0; i < hz * 2; i++) step(ms); // 2 s warm-up
+      const u0 = audio.underruns(), f0 = core.frames;
+      for (let i = 0; i < hz * 40; i++) step(ms);
+      expect(audio.underruns() - u0, 'underruns after warm-up').toBe(0);
+      const fps = (core.frames - f0) / 40;
+      expect(fps).toBeGreaterThan(60.0);
+      expect(fps).toBeLessThan(60.2);
+    });
+  }
 
   test('a 144 Hz display does not speed the game up', () => {
     for (let i = 0; i < 1440; i++) step(1000 / 144);
@@ -42,7 +71,7 @@ describe('pacing', () => {
     expect(core.frames / 10).toBeLessThan(61);
   });
 
-  test('after a 10 s pause the scheduler runs at most 2 frames on resume', () => {
+  test('after a 10 s pause the scheduler runs at most 3 frames on resume (the 3rd only because the queue is empty)', () => {
     for (let i = 0; i < 30; i++) step();
     sched.pause();
     clock.t += 10_000;
@@ -50,8 +79,8 @@ describe('pacing', () => {
     sched.start();
     const before = core.frames;
     clock.t += FRAME_MS;
-    expect(sched.tick()).toBeLessThanOrEqual(2);
-    expect(core.frames - before).toBeLessThanOrEqual(2);
+    expect(sched.tick()).toBeLessThanOrEqual(3);
+    expect(core.frames - before).toBeLessThanOrEqual(3);
   });
 
   test('does nothing while paused', () => {
@@ -134,7 +163,7 @@ describe('reporting', () => {
     sched.start();
     step();
     expect(seen).toHaveLength(1);
-    expect(seen[0].ran).toBe(2);
+    expect(seen[0].ran).toBe(3); // an empty queue gets the extra frame
     expect(videos).toBe(1);
     audio.level = 10 * frameSamples(audio); // plenty buffered: nothing to run
     step();

@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import { AudioRing } from '../../src/shell/audio-ring';
 import { ClockedSink } from '../../src/shell/audio';
+import { BufferPool, PooledSender } from '../../src/shell/audio-pool';
 import { Clock } from './fakes';
 
 const ramp = (n: number, from = 1): Float32Array => Float32Array.from({ length: n }, (_, i) => from + i);
@@ -85,5 +86,70 @@ describe('ClockedSink (the stand-in while the AudioContext is not running)', () 
     clock.t += 1000;
     expect(sink.buffered()).toBe(0);
     expect(sink.underruns()).toBe(0);
+  });
+});
+
+describe('BufferPool (transferable chunks for the postMessage audio path)', () => {
+  test('hands out `count` buffers, then none, and takes them back', () => {
+    const pool = new BufferPool(3, 16);
+    const a = pool.acquire(), b = pool.acquire(), c = pool.acquire();
+    expect([a, b, c].every((x) => x && x.length === 16)).toBe(true);
+    expect(new Set([a, b, c]).size).toBe(3);
+    expect(pool.free()).toBe(0);
+    expect(pool.acquire()).toBeNull(); // exhausted: the caller drops instead of allocating
+    pool.release(b!);
+    expect(pool.free()).toBe(1);
+    expect(pool.acquire()).toBe(b);
+  });
+
+  test('a buffer that came back from the worklet is reusable; one that is detached or the wrong size is ignored', () => {
+    const pool = new BufferPool(2, 8);
+    const a = pool.acquire()!;
+    const sent = a.buffer;
+    structuredClone(sent, { transfer: [sent] }); // what postMessage does: `a` is now detached
+    expect(a.length).toBe(0);
+    pool.release(a);
+    expect(pool.free()).toBe(1); // still the one we never took
+    pool.release(new Float32Array(3));
+    expect(pool.free()).toBe(1);
+    pool.release(new Float32Array(8)); // the transferred-back copy arrives as a fresh view of the same size
+    expect(pool.free()).toBe(2);
+  });
+
+  test('never grows beyond its size when a buffer is returned twice', () => {
+    const pool = new BufferPool(1, 4);
+    const a = pool.acquire()!;
+    pool.release(a);
+    pool.release(a);
+    expect(pool.free()).toBe(1);
+  });
+});
+
+describe('PooledSender', () => {
+  const make = (count = 2, size = 4) => {
+    const sent: { n: number; data: number[]; buf: Float32Array }[] = [];
+    const sender = new PooledSender(new BufferPool(count, size), (buf, n) => sent.push({ n, data: Array.from(buf.subarray(0, n)), buf }));
+    return { sent, sender };
+  };
+  test('copies samples into pooled buffers, splitting long pushes', () => {
+    const { sent, sender } = make(4, 4);
+    sender.send(Float32Array.from([1, 2, 3, 4, 5, 6]), 6);
+    expect(sent.map((s) => s.data)).toEqual([[1, 2, 3, 4], [5, 6]]);
+  });
+  test('when the pool is empty the rest is dropped (and counted), never allocated', () => {
+    const { sent, sender } = make(1, 4);
+    sender.send(Float32Array.from([1, 2, 3, 4, 5, 6]), 6);
+    expect(sent).toHaveLength(1);
+    expect(sender.dropped).toBe(2);
+    sender.send(Float32Array.from([7]), 1);
+    expect(sender.dropped).toBe(3);
+  });
+  test('returning a buffer lets sending resume', () => {
+    const { sent, sender } = make(1, 4);
+    sender.send(Float32Array.from([1, 2]), 2);
+    sender.send(Float32Array.from([3]), 1); // dropped
+    sender.giveBack(new Float32Array(4));
+    sender.send(Float32Array.from([9]), 1);
+    expect(sent.map((s) => s.data)).toEqual([[1, 2], [9]]);
   });
 });

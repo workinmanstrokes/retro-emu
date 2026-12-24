@@ -10,14 +10,27 @@ export class FakeAudio implements AudioOut {
   calls: string[] = [];
   pushed: Float32Array[] = [];
   underrunCount = 0;
+  private primed = false;
+  private starving = false;
   constructor(readonly sampleRate = 48000) {}
-  push(samples: Float32Array, n: number): void { this.pushed.push(samples.slice(0, n)); this.level += n; }
+  push(samples: Float32Array, n: number): void { this.pushed.push(samples.slice(0, n)); this.level += n; if (n > 0) this.primed = true; }
   buffered(): number { return this.level; }
   underruns(): number { return this.underrunCount; }
   async resume(): Promise<void> { this.suspended = false; this.calls.push('resume'); }
   async suspend(): Promise<void> { this.suspended = true; this.calls.push('suspend'); }
   /** The sound card consumes real time, but only while the context runs. */
-  elapse(ms: number): void { if (!this.suspended) this.level = Math.max(0, this.level - (ms * this.sampleRate) / 1000); }
+  elapse(ms: number): void {
+    if (this.suspended) return;
+    const want = (ms * this.sampleRate) / 1000;
+    if (want > this.level) {
+      if (this.primed && !this.starving) this.underrunCount++; // one per starvation, like AudioRing
+      this.starving = true;
+      this.level = 0;
+    } else {
+      this.level -= want;
+      this.starving = false;
+    }
+  }
 }
 
 export class FakeCore implements Core {

@@ -130,3 +130,52 @@ describe('reset', () => {
     expect(sched.running).toBe(true);
   });
 });
+
+describe('storage that fails (full, blocked, private mode)', () => {
+  const WARNING = 'Saved games are unavailable on this device right now.';
+  const broken = (which: 'saveBattery' | 'loadBattery' | 'rememberRom'): Store => ({
+    ...store,
+    [which]: () => Promise.reject(new Error('QuotaExceededError')),
+  });
+  let loadedNames: string[];
+  const withStore = (st: Store): Session => {
+    const x = new Session(nes, st, sched, (n) => notices.push(n));
+    loadedNames = [];
+    x.onLoaded = (n) => loadedNames.push(n);
+    return x;
+  };
+
+  test('flushing the old game\'s battery fails: the next game still opens and starts', async () => {
+    const s2 = withStore(broken('saveBattery'));
+    expect(await s2.openRom('a.nes', gameA())).toBe(true); // a game with battery RAM is loaded
+    expect(await s2.openRom('b.nes', gameB())).toBe(true); // flushing a's RAM throws on the way out
+    expect(sched.running).toBe(true);
+    expect(loadedNames).toEqual(['a.nes', 'b.nes']);
+    expect(last()).toEqual({ kind: 'warn', text: WARNING });
+  });
+
+  test('loading the battery save fails: the game starts without it', async () => {
+    const s2 = withStore(broken('loadBattery'));
+    expect(await s2.openRom('a.nes', gameA())).toBe(true);
+    expect(sched.running).toBe(true);
+    expect(loadedNames).toEqual(['a.nes']);
+    expect(last()).toEqual({ kind: 'warn', text: WARNING });
+  });
+
+  test('remembering the ROM fails after the core loaded: the game still starts and onLoaded runs', async () => {
+    const s2 = withStore(broken('rememberRom'));
+    expect(await s2.openRom('a.nes', gameA())).toBe(true);
+    expect(sched.running).toBe(true);
+    expect(loadedNames).toEqual(['a.nes']);
+    expect(nes.romId()).not.toBe(0);
+    expect(notices.some((n) => n.text.startsWith("Couldn't open"))).toBe(false);
+    expect(last()).toEqual({ kind: 'warn', text: WARNING });
+  });
+
+  test('the warning is shown once per open, not once per failing call', async () => {
+    const s2 = withStore({ ...store, saveBattery: () => Promise.reject(new Error('x')), loadBattery: () => Promise.reject(new Error('x')), rememberRom: () => Promise.reject(new Error('x')) });
+    await s2.openRom('a.nes', gameA());
+    await s2.openRom('b.nes', gameB());
+    expect(notices.filter((n) => n.kind === 'warn')).toHaveLength(2);
+  });
+});

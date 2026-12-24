@@ -64,7 +64,7 @@ export async function boot(root: HTMLElement): Promise<void> {
     toast.dataset.kind = n.kind;
     toast.classList.add('show');
     clearTimeout(noticeTimer);
-    noticeTimer = window.setTimeout(() => toast.classList.remove('show'), n.kind === 'error' ? 6000 : 2500);
+    noticeTimer = window.setTimeout(() => toast.classList.remove('show'), n.kind === 'info' ? 2500 : 6000);
   };
 
   const scheduler = new Scheduler(core, audio, now, {

@@ -1,6 +1,6 @@
 // Paces the emulator by the sound card: frames run only while the audio queue holds fewer than
 // TARGET_FRAMES of sound, so the game follows the audio clock (no drift, no crackle). At most
-// MAX_FRAMES_PER_TICK run per animation tick, so a stall or a pause can never turn into a burst of catch-up
+// MAX_FRAMES_PER_TICK (3 only when the queue is nearly empty) run per animation tick, so a stall or a pause can never turn into a burst of catch-up
 // frames. Allocation-free per tick: the drain buffer is reused.
 import type { Core } from '../core/core';
 import { REGIONS } from '../core/region';
@@ -9,6 +9,10 @@ import type { AudioOut } from './audio';
 export const MASTER_GAIN = 0.5; // the APU's filtered output is about +-1 unscaled
 export const TARGET_FRAMES = 3; // keep 3-4 frames of audio queued (the floor is 2: the tick consumed one)
 export const MAX_FRAMES_PER_TICK = 2;
+/** A 3rd frame in one tick is allowed only when less than one frame of audio was queued at the start of the
+ * tick (judged before the tick's own frames add sound): at 30 Hz ticks two
+ * frames make slightly less sound than a tick consumes, and the queue would otherwise drift to empty. */
+export const HARD_MAX_FRAMES_PER_TICK = 3;
 
 export interface SchedulerHooks {
   /** First thing in every tick (poll gamepads here). */
@@ -73,10 +77,12 @@ export class Scheduler {
     if (!this.active) return 0;
     this.hooks.beforeTick?.();
     const t0 = this.now();
-    const target = (TARGET_FRAMES * this.audio.sampleRate) / REGIONS.ntsc.fps;
+    const frameSamples = this.audio.sampleRate / REGIONS.ntsc.fps;
+    const target = TARGET_FRAMES * frameSamples;
+    const limit = this.audio.buffered() < frameSamples ? HARD_MAX_FRAMES_PER_TICK : MAX_FRAMES_PER_TICK;
     let ran = 0;
     try {
-      while (ran < MAX_FRAMES_PER_TICK && this.audio.buffered() < target) {
+      while (ran < limit && this.audio.buffered() < target) {
         this.core.runFrame();
         ran++;
         this.pushAudio();

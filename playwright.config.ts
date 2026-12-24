@@ -9,6 +9,11 @@ export default defineConfig({
     reuseExistingServer: !process.env.CI,
     timeout: 180_000,
   },
+  projects: [
+    { name: 'shell', testIgnore: /audio-message/ },
+    // The shipping path: GitHub Pages cannot send COOP/COEP, so phones use the postMessage audio path.
+    { name: 'audio-message', testMatch: /audio-message/, use: { viewport: { width: 412, height: 915 }, hasTouch: true, isMobile: true } },
+  ],
   use: {
     baseURL: 'http://localhost:4173',
     // Local runs use Edge (no Chrome on this PC); CI uses Playwright's Chromium.

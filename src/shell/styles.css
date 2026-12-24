@@ -88,3 +88,4 @@ button { font: inherit; color: inherit; }
 
 /* A mouse and keyboard need no on-screen pad (a touch screen reports a coarse pointer). */
 @media (hover: hover) and (pointer: fine) { .controls, .dpad, .buttons { display: none; } .shell { grid-template-rows: auto minmax(0, 1fr); } }
+#toast[data-kind='warn'] { border-color: #d9a441; }

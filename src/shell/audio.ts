@@ -1,4 +1,5 @@
 // Sound output. The Scheduler talks to `AudioOut` only; `createAudio` builds the real one on an AudioContext.
+import { BufferPool, PooledSender } from './audio-pool';
 import { AudioRing } from './audio-ring';
 
 export interface AudioOut {
@@ -35,6 +36,8 @@ export interface AudioHandle extends AudioOut {
   readonly mode: AudioMode;
   /** The AudioContext state, or 'none' when sound is unavailable. */
   state(): string;
+  /** Samples the message path had to drop because every transfer buffer was in flight (0 on other paths). */
+  droppedSamples(): number;
   onStateChange(cb: () => void): void;
 }
 
@@ -63,8 +66,11 @@ export async function createAudio(now: () => number, opts: { forceMessage?: bool
 
 function silent(rate: number, now: () => number): AudioHandle {
   const sink = new ClockedSink(rate, now);
-  return Object.assign(sink, { mode: 'silent' as const, state: () => 'none', onStateChange: () => {} });
+  return Object.assign(sink, { mode: 'silent' as const, state: () => 'none', droppedSamples: () => 0, onStateChange: () => {} });
 }
+
+const POOL_BUFFERS = 12; // chunks in flight to the worklet
+const POOL_SAMPLES = 2048; // samples per chunk (a frame is about 800-1600)
 
 class WorkletAudio implements AudioHandle {
   readonly mode: AudioMode;
@@ -75,12 +81,15 @@ class WorkletAudio implements AudioHandle {
   private reported = 0;
   private reportedAt = 0;
   private sentSince = 0;
+  private readonly sender: PooledSender;
 
   constructor(private readonly ctx: AudioContext, private readonly node: AudioWorkletNode, private readonly ring: AudioRing | null, now: () => number) {
     this.mode = ring ? 'shared' : 'message';
     this.sampleRate = ctx.sampleRate;
     this.idle = new ClockedSink(ctx.sampleRate, now);
+    this.sender = new PooledSender(new BufferPool(POOL_BUFFERS, POOL_SAMPLES), (buf, n) => node.port.postMessage({ t: 'push', samples: buf, n }, [buf.buffer]));
     node.port.onmessage = (e: MessageEvent): void => {
+      if (e.data.t === 'return') { this.sender.giveBack(e.data.samples); return; }
       if (e.data.t !== 'stat') return;
       this.avail = e.data.avail;
       this.reported = e.data.underruns;
@@ -90,14 +99,16 @@ class WorkletAudio implements AudioHandle {
   }
 
   state(): string { return this.ctx.state; }
+  droppedSamples(): number { return this.sender.dropped; }
   onStateChange(cb: () => void): void { this.ctx.addEventListener('statechange', cb); }
   private live(): boolean { return this.ctx.state === 'running'; }
 
   push(samples: Float32Array, n: number): void {
     if (!this.live()) { this.idle.push(samples, n); return; }
     if (this.ring) { this.ring.write(samples, n); return; }
-    this.node.port.postMessage({ t: 'push', samples: samples.slice(0, n) }); // a message needs its own copy
-    this.sentSince += n;
+    const dropped = this.sender.dropped;
+    this.sender.send(samples, n); // copies into a pooled, transferable buffer; drops if the pool is dry
+    this.sentSince += n - (this.sender.dropped - dropped);
   }
 
   buffered(): number {
