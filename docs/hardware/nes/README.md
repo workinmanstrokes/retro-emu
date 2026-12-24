@@ -55,7 +55,8 @@ source gives them next to the NTSC value. The review record is in `REVIEW.md`
 1. `README.md` (this file): the map and the glossary.
 2. `memory-map.md`: what lives at which address, mirrors, DMA.
 3. `cpu-6502.md`: the processor, flags, addressing, interrupts, unofficial opcodes.
-4. `ppu.md`: registers, scrolling (v/t/x/w), frame timing, sprites, palettes.
+4. `ppu.md`: registers, scrolling (v/t/x/w), frame timing, sprites, palettes;
+   `ppu-nmi-timing.md`: the expected results of the vblank/NMI timing tests.
 5. `controllers.md`: the shortest note, the joypad protocol.
 6. `cartridges-mappers.md`: the file header, then NROM, UxROM, CNROM, MMC1, MMC3.
 7. `apu.md`: the five sound channels, frame counter, mixer.

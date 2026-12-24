@@ -178,9 +178,12 @@ Source: [APU Noise](https://www.nesdev.org/wiki/APU_Noise).
 - 15-bit shift register (LFSR). The wiki's power-up table lists it as
   `$0000` with the note "first clock shifts in a 1"
   ([CPU power up state](https://www.nesdev.org/wiki/CPU_power_up_state#APU)).
-  With the feedback rule below an all-zero register would stay zero, so
-  emulators start it at 1; treat the start value as an open question (the
-  APU Noise page gives no start value).
+  The APU Noise page itself says "On power-up, the shift register is loaded
+  with the value 1. Reset does not affect shift register"
+  ([APU Noise, Operation](https://www.nesdev.org/wiki/APU_Noise#Operation)),
+  and an all-zero register would stay zero with the feedback rule below. So
+  seed it with **1** and leave it alone on reset; the power-up table's `$0000`
+  footnote is a minor disagreement.
 - On each timer clock: `feedback = bit0 XOR (mode ? bit6 : bit1)`; shift right
   by one; put the feedback in bit 14. Mode `M` is bit 7 of `$400E`.
 - Output volume (envelope) is 0 when bit 0 of the shift register is 1 or the

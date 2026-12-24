@@ -292,6 +292,9 @@ Consequences:
   notes that after some resets row 03 shows `- -` instead: the CPU/PPU clock
   alignment at power-up varies. Source: ppu_vbl_nmi readme, 02-vbl_set_time.
 
+The expected results of the NMI-timing tests (05, 07, 08) are in
+`ppu-nmi-timing.md`.
+
 Emulation hint: model the NMI line as `vblank_flag && NMI_output`, detect falling
 edges, and let the CPU poll at the point described in `cpu-6502.md`
 section 5. Source: [CPU interrupts](https://www.nesdev.org/wiki/CPU_interrupts).
@@ -369,9 +372,12 @@ of palette colour and priority. It does **not** happen:
 - at x = 255;
 - on any pixel where either is transparent;
 - after the first hit in the frame (flag cleared at pre-render dot 1);
-- at the bottom of the screen: per test `07.screen_bottom`, a sprite pixel on
-  screen row 238 can hit but one on row 239 cannot, and a sprite whose Y is
-  239 or more always misses.
+- (no special bottom-of-screen rule exists in hardware.) The result seen in
+  test `07.screen_bottom` falls out of two other facts: a sprite is drawn
+  starting on scanline `OAM Y + 1`, and scanline 240 is never rendered. The
+  readme's coordinates are OAM Y values: OAM Y = 238 draws on scanline 239 and
+  can hit ("Can hit when Y < 239"); OAM Y >= 239 would start on scanline 240 or
+  later, so it always misses. Do not code a "no hit on scanline 239" rule.
 
 Sources: [PPU OAM, Sprite 0 hits](https://www.nesdev.org/wiki/PPU_OAM#Sprite_0_hits),
 [PPU registers, Sprite 0 hit flag](https://www.nesdev.org/wiki/PPU_registers#Sprite_0_hit_flag),
