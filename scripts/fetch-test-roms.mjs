@@ -19,6 +19,7 @@ const SOURCES = [
       'instr_test-v5/rom_singles/*',
       'instr_timing/instr_timing.nes',
       'cpu_interrupts_v2/cpu_interrupts.nes',
+      'cpu_interrupts_v2/rom_singles/*',
       'ppu_vbl_nmi/rom_singles/*',
       'sprite_hit_tests_2005.10.05/*.nes',
       'sprite_overflow_tests/*.nes',

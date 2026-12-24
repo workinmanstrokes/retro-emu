@@ -23,7 +23,7 @@ export const Op = {
   TYA: 56,
   // unofficial. src: https://www.nesdev.org/wiki/Programming_with_unofficial_opcodes
   ALR: 57, ANC: 58, ARR: 59, AXS: 60, DCP: 61, ISC: 62, LAS: 63, LAX: 64, RLA: 65,
-  RRA: 66, SAX: 67, SLO: 68, SRE: 69,
+  RRA: 66, SAX: 67, SLO: 68, SRE: 69, SHX: 70, SHY: 71, LXA: 72,
 } as const;
 export type OpName = keyof typeof Op;
 
@@ -120,6 +120,9 @@ const UNOFFICIAL: [number, OpName, ModeName][] = [
   // immediate combined operations, LAS, and the SBC duplicate
   [0x0b, 'ANC', 'IMM'], [0x2b, 'ANC', 'IMM'], [0x4b, 'ALR', 'IMM'], [0x6b, 'ARR', 'IMM'],
   [0xcb, 'AXS', 'IMM'], [0xbb, 'LAS', 'ABY'], [0xeb, 'SBC', 'IMM'],
+  // semi-stable: LXA #imm (A = X = (A | magic) & imm, magic $FF) and the SHX/SHY stores.
+  // src: https://www.nesdev.org/wiki/CPU_unofficial_opcodes, docs/hardware/nes/cpu-6502.md §6
+  [0xab, 'LXA', 'IMM'], [0x9c, 'SHY', 'ABX'], [0x9e, 'SHX', 'ABY'],
 ];
 
 /** Per-opcode info for the disassembler and tests; undefined = not defined yet. */

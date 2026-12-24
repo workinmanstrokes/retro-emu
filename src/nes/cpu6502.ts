@@ -160,6 +160,12 @@ export class Cpu6502 {
       // src: https://www.nesdev.org/wiki/Programming_with_unofficial_opcodes, https://www.nesdev.org/6502_cpu.txt
       case Op.LAX: this.a = this.x = this.zn(this.r(this.ea(mode, false))); break;
       case Op.SAX: this.w(this.ea(mode, true), this.a & this.x); break; // no flags
+      case Op.LXA: // analog-dependent: the "magic" ORed into A varies by chip. $FF is what blargg's
+        // instr_test-v5 03-immediate checks (the SingleStepTests vectors were recorded with $EE).
+        this.a = this.x = this.zn((this.a | 0xff) & this.r(this.ea(mode, false)));
+        break;
+      case Op.SHY: this.shStore(this.y, this.x); break;
+      case Op.SHX: this.shStore(this.x, this.y); break;
       case Op.LAS: { // A = X = S = memory AND S
         const v = this.r(this.ea(mode, false)) & this.s;
         this.a = this.x = this.s = this.zn(v);
@@ -314,6 +320,19 @@ export class Cpu6502 {
     const addr = ((hi << 8) + sum) & 0xffff;
     if (always || sum > 0xff) this.r((hi << 8) | (sum & 0xff)); // dummy read, high byte not fixed yet
     return addr;
+  }
+
+  /** SHY abs,X / SHX abs,Y: store reg AND (high byte of the base + 1). When the index carries into the next
+   * page the stored value also replaces the target's high byte.
+   * src: https://www.nesdev.org/wiki/CPU_unofficial_opcodes (SHX, SHY), blargg instr_test-v5 07-abs_xy */
+  private shStore(reg: number, index: number): void {
+    const lo = this.fetch();
+    const hi = this.fetch();
+    const sum = lo + index;
+    const dummy = (hi << 8) | (sum & 0xff);
+    this.r(dummy); // the unfixed-address read every indexed store makes
+    const v = reg & ((hi + 1) & 0xff);
+    this.w(sum > 0xff ? (v << 8) | (sum & 0xff) : dummy, v);
   }
 
   private rmw(mode: number, op: number): void {

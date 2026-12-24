@@ -31,13 +31,15 @@ class LoggingBus implements CpuBus {
 // Not emulated, so not tested:
 // - JAM/KIL/STP: these halt the CPU until reset.
 //   src: https://www.nesdev.org/wiki/CPU_unofficial_opcodes (opcode matrix)
-// - the unstable XAA/LXA (8B, AB), SHA/AHX (93, 9F), TAS/SHS (9B), SHY (9C) and
-//   SHX (9E): their results depend on analog effects and differ between chips.
+// - the unstable XAA (8B), SHA/AHX (93, 9F) and TAS/SHS (9B): their results depend on analog effects and
+//   differ between chips. (SHY 9C and SHX 9E are emulated and do match the vectors.)
 //   src: https://www.nesdev.org/wiki/CPU_unofficial_opcodes, docs/hardware/nes/cpu-6502.md §6
 const JAM = [0x02, 0x12, 0x22, 0x32, 0x42, 0x52, 0x62, 0x72, 0x92, 0xb2, 0xd2, 0xf2];
-const UNSTABLE = [0x8b, 0xab, 0x93, 0x9f, 0x9b, 0x9c, 0x9e];
+// - LXA (AB) is emulated with magic $FF, which is what blargg's instr_test-v5 expects; the vectors use $EE.
+const UNSTABLE = [0x8b, 0x93, 0x9f, 0x9b];
+const EMULATED_NOT_VECTORED = [0xab];
 const SKIPPED = new Set([...JAM, ...UNSTABLE]);
-const TESTED = Array.from({ length: 256 }, (_, i) => i).filter((op) => !SKIPPED.has(op));
+const TESTED = Array.from({ length: 256 }, (_, i) => i).filter((op) => !SKIPPED.has(op) && !EMULATED_NOT_VECTORED.includes(op));
 
 const hex = (n: number) => n.toString(16).padStart(2, '0');
 
