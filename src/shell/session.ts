@@ -1,0 +1,88 @@
+// What the player does to the current game: open a ROM, save and load states, reset. Every outcome becomes
+// a `Notice` shown as-is; a refusal never touches the running game.
+import type { Core } from '../core/core';
+import type { Store } from './storage';
+
+export interface Notice { kind: 'info' | 'error'; text: string }
+interface Pace { readonly running: boolean; start(): void; pause(): void }
+
+export class Session {
+  private hasGame = false;
+  /** Called after a game is loaded (title shown, layout chosen). */
+  onLoaded?: (name: string, detail: string) => void;
+
+  constructor(private readonly core: Core, private readonly store: Store, private readonly pace: Pace, private readonly notify: (n: Notice) => void) {}
+
+  get loaded(): boolean { return this.hasGame; }
+
+  /** What the page-hide handler should write: the current game's cartridge RAM, if it has any. */
+  battery(): { id: number; ram: Uint8Array | null } | null {
+    return this.hasGame ? { id: this.core.romId(), ram: this.core.batteryRam() } : null;
+  }
+
+  async flushBattery(): Promise<void> {
+    const b = this.battery();
+    if (b?.ram) await this.store.saveBattery(b.id, b.ram);
+  }
+
+  async openRom(name: string, bytes: Uint8Array): Promise<boolean> {
+    try {
+      await this.flushBattery();
+      const wasRunning = this.pace.running;
+      this.pace.pause();
+      const r = this.core.load(bytes);
+      if (!r.ok) {
+        if (wasRunning) this.pace.start(); // the old game is still loaded and keeps going
+        this.notify({ kind: 'error', text: r.error });
+        return false;
+      }
+      this.hasGame = true;
+      const saved = await this.store.loadBattery(this.core.romId());
+      if (saved) this.core.loadBatteryRam(saved);
+      await this.store.rememberRom(name, bytes);
+      this.pace.start();
+      this.notify({ kind: 'info', text: `Loaded ${name}.` });
+      this.onLoaded?.(name, r.detail);
+      return true;
+    } catch (e) {
+      this.notify({ kind: 'error', text: `Couldn't open that file: ${e instanceof Error ? e.message : String(e)}` });
+      return false;
+    }
+  }
+
+  async openRecent(id: string): Promise<boolean> {
+    const rom = await this.store.loadRom(id);
+    if (!rom) { this.notify({ kind: 'error', text: 'That game is no longer stored. Open the file again.' }); return false; }
+    return this.openRom(rom.name, rom.bytes);
+  }
+
+  async saveState(slot: number): Promise<void> {
+    if (!this.hasGame) return this.notify({ kind: 'error', text: 'Open a game first.' });
+    try {
+      await this.store.saveState(this.core.romId(), slot, this.core.saveState());
+      this.notify({ kind: 'info', text: `Saved to slot ${slot}.` });
+    } catch (e) {
+      this.notify({ kind: 'error', text: `Couldn't save: ${e instanceof Error ? e.message : String(e)}` });
+    }
+  }
+
+  async loadState(slot: number): Promise<void> {
+    if (!this.hasGame) return this.notify({ kind: 'error', text: 'Open a game first.' });
+    try {
+      const data = await this.store.loadState(this.core.romId(), slot);
+      if (!data) return this.notify({ kind: 'error', text: `Slot ${slot} is empty.` });
+      const r = this.core.loadState(data);
+      if (!r.ok) return this.notify({ kind: 'error', text: r.error });
+      this.notify({ kind: 'info', text: `Loaded slot ${slot}.` });
+    } catch (e) {
+      this.notify({ kind: 'error', text: `Couldn't load: ${e instanceof Error ? e.message : String(e)}` });
+    }
+  }
+
+  reset(hard: boolean): void {
+    if (!this.hasGame) return;
+    this.core.reset(hard);
+    this.pace.start(); // also brings back a game that stopped on an error
+    this.notify({ kind: 'info', text: hard ? 'Power cycled.' : 'Reset.' });
+  }
+}

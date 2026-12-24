@@ -2,8 +2,16 @@ import { defineConfig } from '@playwright/test';
 
 export default defineConfig({
   testDir: 'tests/e2e',
-  // Local runs use Edge (no Chrome on this PC); CI uses Playwright's Chromium.
-  use: process.env.CI
-    ? {}
-    : { launchOptions: { executablePath: 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe' } },
+  // Serve the production build: it is what ships, and the audio worklet is bundled differently from dev.
+  webServer: {
+    command: 'npm run build && npx vite preview --port 4173 --strictPort',
+    url: 'http://localhost:4173',
+    reuseExistingServer: !process.env.CI,
+    timeout: 180_000,
+  },
+  use: {
+    baseURL: 'http://localhost:4173',
+    // Local runs use Edge (no Chrome on this PC); CI uses Playwright's Chromium.
+    ...(process.env.CI ? {} : { launchOptions: { executablePath: 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe' } }),
+  },
 });

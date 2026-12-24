@@ -25,9 +25,9 @@ export function unpackState(data: Uint8Array, system: System, romId: number): Un
     return { ok: false, error: "This file isn't a save state from this app." };
   }
   const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
-  if (view.getUint16(4, true) > FORMAT_VERSION) {
-    return { ok: false, error: 'This save was made by a newer version of the app.' };
-  }
+  const version = view.getUint16(4, true);
+  if (version > FORMAT_VERSION) return { ok: false, error: 'This save was made by a newer version of the app.' };
+  if (version < 1) return { ok: false, error: 'This save was made by an older version of the app.' };
   if (data[6] !== SYSTEM_IDS[system]) {
     return { ok: false, error: 'This save is from a different console.' };
   }
