@@ -155,7 +155,7 @@ describe('bus', () => {
   });
 });
 
-describe('PPU stub timing', () => {
+describe('PPU timing through the bus', () => {
   test('vblank flag and NMI come at line 241 dot 1, from REGIONS', () => {
     const n = new Nes();
     n.load(buildRom());

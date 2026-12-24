@@ -6,8 +6,8 @@ import { Bus } from './bus';
 import { parseRom, type Cartridge } from './cartridge';
 import { Cpu6502 } from './cpu6502';
 import { createMapper, mapperName, type Mapper } from './mappers/mapper';
+import { HEIGHT, WIDTH } from './ppu/ppu';
 
-const WIDTH = 256, HEIGHT = 240;
 
 export class Nes implements Core {
   readonly system = 'nes' as const;
@@ -19,7 +19,7 @@ export class Nes implements Core {
   halted(): Halt | null { return this.haltState; }
   private cart: Cartridge | null = null;
   private id = 0;
-  private readonly screen: Frame = { width: WIDTH, height: HEIGHT, pixels: new Uint32Array(WIDTH * HEIGHT).fill(0xff000000) };
+  private readonly screen: Frame = { width: WIDTH, height: HEIGHT, pixels: this.ppu.framebuffer };
 
   constructor() {
     this.bus.sink = { nmi: () => this.cpu.nmi(), irq: (line) => this.cpu.irq(line) };
@@ -42,7 +42,7 @@ export class Nes implements Core {
 
   private attach(mapper: Mapper): void {
     this.bus.mapper = mapper;
-    this.ppu.mapper = mapper;
+    this.ppu.attach(mapper);
   }
 
   /** Soft reset is the console's reset button (RAM and cartridge RAM survive); hard is power-cycling. */
@@ -66,10 +66,10 @@ export class Nes implements Core {
 
   runFrame(): void {
     if (!this.cart || this.haltState) return;
-    this.ppu.frameDone = false;
+    this.ppu.frameReady = false;
     let pc = 0;
     try {
-      while (!this.ppu.frameDone) {
+      while (!this.ppu.frameReady) {
         pc = this.cpu.pc;
         this.cpu.step();
       }
@@ -85,7 +85,7 @@ export class Nes implements Core {
     }
   }
 
-  frame(): Frame { return this.screen; } // the PPU fills this from Task 6
+  frame(): Frame { return this.screen; } // the PPU's framebuffer, drawn in place
   setSampleRate(_hz: number): void { /* audio arrives with the APU */ }
   drainAudio(_out: Float32Array): number { return 0; }
   setButtons(port: 0 | 1, mask: number): void { this.bus.pads.setButtons(port, mask); }

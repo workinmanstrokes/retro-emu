@@ -8,6 +8,8 @@ export interface RegionTiming {
   dotsPerLine: number;
   vblankLine: number;
   fps: number;
+  /** With rendering on, every other frame drops the pre-render line's last dot (an NTSC 2C02 trait). */
+  oddFrameSkip: boolean;
 }
 
 export const REGIONS: { ntsc: RegionTiming } = {
@@ -22,5 +24,6 @@ export const REGIONS: { ntsc: RegionTiming } = {
     dotsPerLine: 341,
     vblankLine: 241,
     fps: 60.0988,
+    oddFrameSkip: true, // src: https://www.nesdev.org/wiki/PPU_frame_timing#Even/Odd_Frames (the 2C07 has none)
   },
 };
