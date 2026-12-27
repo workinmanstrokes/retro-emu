@@ -74,6 +74,7 @@ export async function boot(root: HTMLElement): Promise<void> {
     beforeTick: () => pads.poll(),
     onVideo: () => video.draw(core.frame()),
     onFrame: (ms, ran) => {
+      if (ran > 0) hub.frameDone();
       const t = now();
       stats.record(t, ms, ran, audio.underruns());
       if (statsOn && t - statsShownAt > 250) { statsShownAt = t; statsBox.textContent = Stats.format(stats.snapshot(t)); }

@@ -159,3 +159,17 @@ See `ppu.md` section 3 for the per-dot detail.
 | iNES / NES 2.0 header | `cartridges-mappers.md` sections 1-2 |
 | MMC3 scanline IRQ | `cartridges-mappers.md` section 8 |
 | `$4016/$4017` protocol | `controllers.md` |
+
+## 7. Playtest baselines (Task 13)
+
+`tests/e2e/playtest.spec.ts` plays three freely licensed homebrew games (listed with URL, checksum and licence in
+`tests/roms/SOURCES.md`) for 60 s each at 412x915 with touch: 20 s idle, 20 s random taps, 20 s scripted input.
+It checks for page and console errors, JS heap growth under 20 MB, no gap between animation frames over 100 ms,
+and that a save state taken at 30 s loads back to identical RAM, OAM and cartridge RAM.
+
+**Recorded sessions.** The Ruflo MCP (`ruflo-browser` `browser-record`) was not usable from the session that wrote
+this (its daemon could not create its state folder), so each playtest is saved as a Playwright trace instead, as the
+baseline for later screenshot diffs: `test-results/recordings/nova.zip`, `runner.zip` and `twin-dragons.zip`
+(git-ignored, so they live on the machine that ran the test). Regenerate them with
+`npm run fetch-roms && PLAYTEST_RECORD=1 npx playwright test tests/e2e/playtest.spec.ts` (in PowerShell: `$env:PLAYTEST_RECORD='1'` first; a recording run reports the frame gap but does not assert it, because the trace's screenshot capture adds stalls), and view one with
+`npx playwright show-trace test-results/recordings/nova.zip`. No ruflo-browser session ids exist.

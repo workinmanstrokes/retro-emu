@@ -1,6 +1,6 @@
-import { describe, expect, test } from 'vitest';
+import { describe, expect, test, vi } from 'vitest';
 import { Button } from '../../src/nes/controller';
-import { dpadMask, gamepadMask, keyboardBit, sanitize } from '../../src/shell/input';
+import { InputHub, dpadMask, gamepadMask, keyboardBit, sanitize } from '../../src/shell/input';
 import { NES_LAYOUT } from '../../src/shell/layouts/nes';
 
 const pad = (pressed: number[], axes = [0, 0]): { buttons: { pressed: boolean }[]; axes: number[] } => ({
@@ -70,5 +70,47 @@ describe('NES touch layout', () => {
     expect(NES_LAYOUT.dpad.size).toBeGreaterThanOrEqual(48 * 2);
     for (const b of NES_LAYOUT.buttons) expect(b.minSize, b.id).toBeGreaterThanOrEqual(48);
     expect(NES_LAYOUT.buttons.find((b) => b.id === 'a')?.bit).toBe(Button.A);
+  });
+});
+
+describe('InputHub', () => {
+  test('a touch pressed and released between two frames is still seen by the next frame', () => {
+    const seen: number[] = [];
+    const hub = new InputHub((m) => seen.push(m));
+    hub.setTouch(Button.Start);
+    hub.setTouch(0); // finger lifted before any frame ran
+    expect(seen[seen.length - 1]).toBe(Button.Start); // held for the frame
+    hub.frameDone();
+    expect(seen[seen.length - 1]).toBe(0); // released once a frame has had the chance to read it
+  });
+
+  test('a press that lasted through a frame releases at once', () => {
+    const seen: number[] = [];
+    const hub = new InputHub((m) => seen.push(m));
+    hub.setTouch(Button.A);
+    hub.frameDone();
+    hub.setTouch(0);
+    expect(seen[seen.length - 1]).toBe(0);
+  });
+
+  test('a held button stays held across frames, and an idle frame changes nothing', () => {
+    const seen: number[] = [];
+    const hub = new InputHub((m) => seen.push(m));
+    hub.setTouch(Button.B);
+    hub.frameDone(); hub.frameDone();
+    expect(seen).toEqual([Button.B]);
+  });
+
+  test('with no frames running (no game, or paused) a latched press still lets go after 50 ms', () => {
+    vi.useFakeTimers();
+    try {
+      const seen: number[] = [];
+      const hub = new InputHub((m) => seen.push(m));
+      hub.setTouch(Button.A);
+      hub.setTouch(0);
+      expect(seen[seen.length - 1]).toBe(Button.A);
+      vi.advanceTimersByTime(50);
+      expect(seen[seen.length - 1]).toBe(0);
+    } finally { vi.useRealTimers(); }
   });
 });

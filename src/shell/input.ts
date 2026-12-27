@@ -45,12 +45,17 @@ export function sanitize(m: number): number {
   return m;
 }
 
+/** A latched press is let go after this long even if no frame ran (no game loaded, or paused). */
+const LATCH_MAX_MS = 50;
+
 /** Collects every source and hands the combined mask to `apply` whenever it changes. */
 export class InputHub {
   private keys = 0;
   private pad = 0;
   private touch = 0;
   private last = -1;
+  private latched = 0; // buttons pressed since the last frame: kept down until a frame has read them
+  private live = 0; // the mask as it stands right now, before latching
   constructor(private readonly apply: (mask: number) => void) {}
 
   key(code: string, down: boolean): boolean {
@@ -62,10 +67,23 @@ export class InputHub {
   }
   setPad(mask: number): void { this.pad = mask; this.push(); }
   setTouch(mask: number): void { this.touch = mask; this.push(); }
-  releaseAll(): void { this.keys = this.pad = this.touch = 0; this.push(); }
+  releaseAll(): void { this.keys = this.pad = this.touch = this.latched = 0; this.push(); }
+
+  /** Call after each emulated frame. A tap shorter than one frame would otherwise be released before any frame
+   * reads it (the game never sees the press); the press is held until a frame has run. */
+  frameDone(): void {
+    if (this.latched === 0) return;
+    this.latched = 0;
+    this.push();
+  }
 
   private push(): void {
-    const m = sanitize(this.keys | this.pad | this.touch);
+    const now = sanitize(this.keys | this.pad | this.touch);
+    const fresh = now & ~this.live; // newly pressed
+    if (fresh !== 0 && this.latched === 0) setTimeout(() => this.frameDone(), LATCH_MAX_MS);
+    this.latched |= fresh;
+    this.live = now;
+    const m = sanitize(now | this.latched);
     if (m !== this.last) { this.last = m; this.apply(m); }
   }
 }
