@@ -131,6 +131,41 @@ describe('reset', () => {
   });
 });
 
+describe('a battery save that could not be loaded is never overwritten', () => {
+  const failingLoad = (): Store => ({ ...store, loadBattery: () => Promise.reject(new Error('blocked')) });
+
+  test('flush and the page-hide handler skip that game, so the stored copy survives', async () => {
+    const probe = new Nes();
+    probe.load(gameA());
+    await store.saveBattery(probe.romId(), new Uint8Array(8192).fill(0x5a)); // the real save
+    const s2 = new Session(nes, failingLoad(), sched, (n) => notices.push(n));
+    expect(await s2.openRom('a.nes', gameA())).toBe(true); // runs with blank cartridge RAM
+    expect(last().kind).toBe('warn');
+    expect(s2.battery()).toBeNull();
+    await s2.flushBattery();
+    expect((await store.loadBattery(probe.romId()))![0]).toBe(0x5a);
+  });
+
+  test('opening another game, then going back to a load that works, flushes normally again', async () => {
+    const s2 = new Session(nes, failingLoad(), sched, () => {});
+    await s2.openRom('a.nes', gameA());
+    await s2.openRom('a.nes', gameA()); // still failing
+    const s3 = new Session(nes, store, sched, () => {});
+    await s3.openRom('a.nes', gameA());
+    expect(s3.battery()?.ram).not.toBeNull();
+  });
+});
+
+describe('sound on the first game', () => {
+  test('opening a ROM resumes the audio (the tap on the file chooser is the user gesture)', async () => {
+    const audio = new FakeAudio();
+    const sc = new Scheduler(nes, audio, new Clock().now);
+    const s2 = new Session(nes, store, sc, () => {});
+    await s2.openRom('a.nes', gameA());
+    expect(audio.calls).toContain('resume');
+  });
+});
+
 describe('storage that fails (full, blocked, private mode)', () => {
   const WARNING = 'Saved games are unavailable on this device right now.';
   const broken = (which: 'saveBattery' | 'loadBattery' | 'rememberRom'): Store => ({

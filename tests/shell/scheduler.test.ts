@@ -110,6 +110,21 @@ describe('visibility', () => {
     expect(audio.calls).toEqual(['suspend', 'resume']);
   });
 
+  test('coming back resumes the audio whenever a game is loaded, even if it was paused or never ran visibly', () => {
+    sched.pause(); // e.g. stopped in the debugger
+    sched.onVisibility(true);
+    sched.onVisibility(false);
+    expect(sched.running).toBe(false);
+    expect(audio.calls).toEqual(['suspend', 'resume']);
+  });
+
+  test('coming back before any game was loaded leaves the audio alone', () => {
+    const fresh = new Scheduler(core, audio, clock.now);
+    fresh.onVisibility(true);
+    fresh.onVisibility(false);
+    expect(audio.calls).toEqual(['suspend']);
+  });
+
   test('coming back does not restart a game the player had paused', () => {
     sched.pause();
     sched.onVisibility(true);

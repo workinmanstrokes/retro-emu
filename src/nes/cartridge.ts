@@ -26,10 +26,12 @@ const TRAINER = 512;
 const PRG_UNIT = 16 * 1024;
 const CHR_UNIT = 8 * 1024;
 
+export const NOT_NES_MESSAGE = "This file isn't an NES ROM (it doesn't start with the iNES header).";
+
 export function parseRom(data: Uint8Array): ParseResult {
   // src: https://www.nesdev.org/wiki/INES#iNES_file_format ("NES" + $1A)
   if (data.length < HEADER || data[0] !== 0x4e || data[1] !== 0x45 || data[2] !== 0x53 || data[3] !== 0x1a) {
-    return { ok: false, error: "This file isn't an NES ROM (it doesn't start with the iNES header)." };
+    return { ok: false, error: NOT_NES_MESSAGE };
   }
   const f6 = data[6], f7 = data[7];
   // src: cartridges-mappers.md §1 "Detection order": (byte7 & 0x0C) == 8 is NES 2.0; == 0 with bytes 12-15

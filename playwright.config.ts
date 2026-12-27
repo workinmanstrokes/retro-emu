@@ -1,6 +1,6 @@
 import { defineConfig } from '@playwright/test';
 
-export default defineConfig({
+export default defineConfig<{ audio: 'default' | 'message' }>({
   testDir: 'tests/e2e',
   // One worker: the playtest measures real frame times and must not share the CPU with other specs.
   workers: 1,
@@ -15,6 +15,8 @@ export default defineConfig({
   },
   projects: [
     { name: 'shell', testIgnore: /audio-message/ },
+    // The 3-game playtest again on the shipping audio path, also asserting no underruns after warm-up.
+    { name: 'playtest-message', testMatch: /playtest/, use: { audio: 'message' } },
     // The shipping path: GitHub Pages cannot send COOP/COEP, so phones use the postMessage audio path.
     { name: 'audio-message', testMatch: /audio-message/, use: { viewport: { width: 412, height: 915 }, hasTouch: true, isMobile: true } },
   ],

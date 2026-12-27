@@ -5,15 +5,21 @@
 // Gates (ruling R9, see tests/playtest/gates.ts): the hard stall gate is the emulator's own work per animation tick
 // (< 100 ms). The gap between animation frames is always measured and printed, but asserted (< 100 ms) only with
 // PLAYTEST_STRICT=1: it also depends on the browser and the PC, so use strict mode on a quiet machine or in CI.
+// On the message audio path the underruns after warm-up (outside the save-state check) must stay flat; a stall of 50 ms
+// or more explains some, so then they are reported and only PLAYTEST_STRICT=1 asserts (tests/playtest/gates.ts).
 // PLAYTEST_RECORD=1 also saves a Playwright trace per game in test-results/recordings/ (baseline for later diffs) and
 // asserts no stall, because the trace's screenshot capture stalls the page (tick work 340 ms, gaps 1 s measured).
 // PLAYTEST_NOOP_LOAD=1 swaps loadState for a no-op: the save-state check must then fail (proof it is not vacuous).
 import { existsSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { expect, test, type CDPSession, type Page } from '@playwright/test';
+import { expect, test as base, type CDPSession, type Page } from '@playwright/test';
 import { checkPlaytest, playtestMode } from '../playtest/gates';
+import { Stats } from '../../src/shell/stats';
 
+// `audio` is a project option: the 'playtest-message' project runs the games on the postMessage audio path
+// (?audio=message), the only one phones get (GitHub Pages sends no COOP/COEP), and also asserts no underruns.
+const test = base.extend<{ audio: 'default' | 'message' }>({ audio: ['default', { option: true }] });
 const CACHE = resolve(dirname(fileURLToPath(import.meta.url)), '..', 'roms', 'cache', 'homebrew');
 const GAMES = [
   { id: 'runner', file: 'runner.nes', label: 'nes-runner (MMC1, music)' },
@@ -61,7 +67,8 @@ test.describe('playtest, 412x915 with touch', () => {
   test.setTimeout(240_000);
 
   for (const game of GAMES) {
-    test(game.label, async ({ page, context }) => {
+    test(game.label, async ({ page, context, audio }) => {
+      const MESSAGE = audio === 'message';
       const path = resolve(CACHE, game.file);
       test.skip(!existsSync(path), 'run npm run fetch-roms first');
 
@@ -83,8 +90,9 @@ test.describe('playtest, 412x915 with touch', () => {
         };
         requestAnimationFrame(loop);
       });
-      await page.goto('/');
+      await page.goto(MESSAGE ? '/?audio=message' : '/');
       await page.waitForSelector('body[data-ready="1"]');
+      if (MESSAGE) expect(await page.evaluate(() => document.body.dataset.audioMode), 'the postMessage audio path is in use').toBe('message');
       await page.setInputFiles('#rom-input', path);
       await expect(page.locator('body')).toHaveAttribute('data-state', 'playing');
       await page.touchscreen.tap(206, 300); // the first tap unlocks sound, as a player's would
@@ -98,6 +106,9 @@ test.describe('playtest, 412x915 with touch', () => {
       };
       await sleep(3000); // warm-up: lazy allocations settle
       const heap0 = await heap();
+      const underrunsNow = (): Promise<number> => page.evaluate(() => (window as any).__retro.audio.underruns());
+      const underrunsWarm = await underrunsNow(); // after warm-up; the save-state window below is excluded
+      let underrunsBeforeCheck = 0, underrunsAfterCheck = -1;
       await page.evaluate(() => { const m = (window as any).__mon; m.maxGap = 0; m.longTask = 0; m.on = true; });
 
       const fingers = new Fingers(cdp);
@@ -111,7 +122,7 @@ test.describe('playtest, 412x915 with touch', () => {
       // Samples the per-tick work time the shell's own Stats reports (worst of each 5 s window, kept as the max).
       let worstWork = 0;
       const sampler = setInterval(() => {
-        page.evaluate(() => (window as any).__retro.stats().worstMs).then((v: number) => { if (v > worstWork) worstWork = v; }, () => {});
+        page.evaluate(() => (window as any).__retro.stats().workTickWorstMs).then((v: number) => { if (v > worstWork) worstWork = v; }, () => {});
       }, 1000);
 
       const t0 = Date.now();
@@ -122,6 +133,7 @@ test.describe('playtest, 412x915 with touch', () => {
       // The save-state check: pause, snapshot, play on, pause, load, compare. Called once, at 30 s.
       // The check's own page.evaluate calls copy large arrays on the page's main thread, so the stall monitor is off for it.
       const saveCheck = async (): Promise<void> => {
+        underrunsBeforeCheck = await underrunsNow(); // the pause below starves the audio on purpose
         await page.evaluate(() => { (window as any).__mon.on = false; });
         const snap = (): { state: number[]; cpu: number[]; oam: number[]; prg: number[] } => {
           const r = (window as any).__retro;
@@ -151,6 +163,8 @@ test.describe('playtest, 412x915 with touch', () => {
         loadedBack = await page.evaluate(snap);
         await page.evaluate(() => (window as any).__retro.scheduler.start());
         await page.evaluate(() => { const m = (window as any).__mon; m.last = 0; m.on = true; });
+        await sleep(1500); // let the audio settle after the restart before counting again
+        underrunsAfterCheck = await underrunsNow();
         saveDone = true;
       };
 
@@ -193,7 +207,7 @@ test.describe('playtest, 412x915 with touch', () => {
         const r = (window as any).__retro;
         (window as any).__mon.on = false;
         return { maxGap: (window as any).__mon.maxGap as number, longTask: (window as any).__mon.longTask as number, stats: r.stats(), underruns: r.audio.underruns(),
-          halted: r.core.halted(), state: document.body.dataset.state };
+          halted: r.core.halted(), state: document.body.dataset.state, mode: document.body.dataset.audioMode };
       });
       const heap1 = await heap(); // after the readings above: collecting garbage pauses the page for a while
       if (RECORD) await context.tracing.stop({ path: resolve('test-results', 'recordings', `${game.id}.zip`) });
@@ -201,13 +215,15 @@ test.describe('playtest, 412x915 with touch', () => {
       const growth = heap1 - heap0;
       console.log(`[playtest] ${game.id}: heap ${(heap0 / 1048576).toFixed(1)} -> ${(heap1 / 1048576).toFixed(1)} MB (growth ${(growth / 1048576).toFixed(2)} MB), `
         + `worst rAF gap ${end.maxGap.toFixed(1)} ms, longest JS long task ${end.longTask.toFixed(1)} ms, worst tick work ${worstWork.toFixed(1)} ms, last-5s ${JSON.stringify(end.stats)}, `
-        + `underruns total ${end.underruns}, state ${end.state}`);
+        + `underruns total ${end.underruns} (warm ${underrunsWarm}, before check ${underrunsBeforeCheck}, after check ${underrunsAfterCheck}), audio ${end.mode}, state ${end.state}`);
+      console.log(`[playtest] ${game.id}: shell stats readout:\n${Stats.format(end.stats)}`);
 
       expect(problems, 'no page errors or console errors').toEqual([]);
       expect(end.halted, 'the CPU never hit an undefined opcode').toBeNull();
       expect(end.state).toBe('playing');
       expect(growth, 'JS heap growth').toBeLessThan(MAX_HEAP_GROWTH);
-      const gate = checkPlaytest({ tickWorkMs: worstWork, frameGapMs: end.maxGap }, MODE);
+      const underrunsAfterWarmup = MESSAGE ? (underrunsBeforeCheck - underrunsWarm) + (end.underruns - underrunsAfterCheck) : undefined;
+      const gate = checkPlaytest({ tickWorkMs: worstWork, frameGapMs: end.maxGap, underruns: underrunsAfterWarmup }, MODE);
       for (const n of gate.notes) console.log(`[playtest] ${game.id}: note: ${n}`);
       expect(gate.failures, 'stall gate').toEqual([]);
       expect(saveDone, 'the 30 s save check ran').toBe(true);
@@ -223,7 +239,8 @@ test.describe('playtest, 412x915 with touch', () => {
 // so the game never saw Start. The hub now holds a press until a frame has run.
 test.describe('quick taps, 412x915 with touch', () => {
   test.use({ viewport: { width: 412, height: 915 }, hasTouch: true, isMobile: true });
-  test('a zero-length tap on Start still starts the game', async ({ page }) => {
+  test('a zero-length tap on Start still starts the game', async ({ page, audio }) => {
+    test.skip(audio === 'message', 'covered once, on the default project');
     const path = resolve(CACHE, 'thwaite.nes');
     test.skip(!existsSync(path), 'run npm run fetch-roms first');
     await page.goto('/');

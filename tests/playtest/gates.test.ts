@@ -37,4 +37,15 @@ describe('playtest gates (ruling R9)', () => {
     expect(playtestMode({ PLAYTEST_STRICT: 'true' }).strict).toBe(false);
     expect(playtestMode({ PLAYTEST_STRICT: '1' }).strict).toBe(true);
   });
+
+  test('underruns without a stall to explain them fail, with a stall they are reported; strict always fails', () => {
+    const quiet = checkPlaytest({ tickWorkMs: 10, frameGapMs: 30, underruns: 2 }, playtestMode({}));
+    expect(quiet.failures).toHaveLength(1);
+    expect(quiet.failures[0]).toMatch(/underruns/);
+    const stalled = checkPlaytest({ tickWorkMs: 10, frameGapMs: 80, underruns: 2 }, playtestMode({}));
+    expect(stalled.failures).toEqual([]);
+    expect(stalled.notes.join(' ')).toMatch(/underruns/);
+    expect(checkPlaytest({ tickWorkMs: 10, frameGapMs: 80, underruns: 2 }, playtestMode({ PLAYTEST_STRICT: '1' })).failures).toHaveLength(1);
+    expect(checkPlaytest({ tickWorkMs: 10, frameGapMs: 80, underruns: 0 }, playtestMode({ PLAYTEST_STRICT: '1' })).failures).toEqual([]);
+  });
 });

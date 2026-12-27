@@ -1,5 +1,6 @@
 // Sound output. The Scheduler talks to `AudioOut` only; `createAudio` builds the real one on an AudioContext.
 import { BufferPool, PooledSender } from './audio-pool';
+import { FillEstimator } from './audio-fill';
 import { AudioRing } from './audio-ring';
 
 export interface AudioOut {
@@ -72,15 +73,13 @@ function silent(rate: number, now: () => number): AudioHandle {
 const POOL_BUFFERS = 12; // chunks in flight to the worklet
 const POOL_SAMPLES = 2048; // samples per chunk (a frame is about 800-1600)
 
-class WorkletAudio implements AudioHandle {
+export class WorkletAudio implements AudioHandle {
   readonly mode: AudioMode;
   readonly sampleRate: number;
   private readonly idle: ClockedSink;
-  // message mode: the worklet's last report, and what we have sent since
-  private avail = 0;
+  // message mode: what we sent against what the worklet says it received and holds
+  private readonly fill = new FillEstimator();
   private reported = 0;
-  private reportedAt = 0;
-  private sentSince = 0;
   private readonly sender: PooledSender;
 
   constructor(private readonly ctx: AudioContext, private readonly node: AudioWorkletNode, private readonly ring: AudioRing | null, now: () => number) {
@@ -91,10 +90,8 @@ class WorkletAudio implements AudioHandle {
     node.port.onmessage = (e: MessageEvent): void => {
       if (e.data.t === 'return') { this.sender.giveBack(e.data.samples); return; }
       if (e.data.t !== 'stat') return;
-      this.avail = e.data.avail;
+      this.fill.report(e.data.received, e.data.avail, e.data.at);
       this.reported = e.data.underruns;
-      this.reportedAt = ctx.currentTime;
-      this.sentSince = 0;
     };
   }
 
@@ -108,28 +105,26 @@ class WorkletAudio implements AudioHandle {
     if (this.ring) { this.ring.write(samples, n); return; }
     const dropped = this.sender.dropped;
     this.sender.send(samples, n); // copies into a pooled, transferable buffer; drops if the pool is dry
-    this.sentSince += n - (this.sender.dropped - dropped);
+    this.fill.sent(n - (this.sender.dropped - dropped));
   }
 
   buffered(): number {
     if (!this.live()) return this.idle.buffered();
     if (this.ring) return this.ring.available();
-    const played = (this.ctx.currentTime - this.reportedAt) * this.sampleRate;
-    return Math.max(0, this.avail + this.sentSince - played);
+    return this.fill.fill(this.ctx.currentTime, this.sampleRate);
   }
 
   underruns(): number { return this.ring ? this.ring.underruns() : this.reported; }
 
   async resume(): Promise<void> {
     if (this.ctx.state !== 'running') await this.ctx.resume();
-    this.avail = this.sentSince = 0; // the old report is about a different stretch of time
-    this.reportedAt = this.ctx.currentTime;
+    this.fill.cleared(this.ctx.currentTime); // the old report is about a different stretch of time
   }
 
   async suspend(): Promise<void> {
     this.idle.reset();
     if (this.ctx.state === 'running') await this.ctx.suspend();
     if (this.ring) this.ring.clear();
-    else { this.node.port.postMessage({ t: 'clear' }); this.avail = this.sentSince = 0; }
+    else { this.node.port.postMessage({ t: 'clear' }); this.fill.cleared(this.ctx.currentTime); }
   }
 }

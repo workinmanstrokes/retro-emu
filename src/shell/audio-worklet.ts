@@ -8,6 +8,7 @@ declare class AudioWorkletProcessor {
   readonly port: MessagePort;
   constructor(options?: unknown);
 }
+declare const currentTime: number; // audio-thread clock, seconds
 declare function registerProcessor(name: string, ctor: new (options: any) => AudioWorkletProcessor): void;
 
 const REPORT_EVERY = 4; // render quanta (128 frames each) between fill-level reports
@@ -16,6 +17,7 @@ class RingProcessor extends AudioWorkletProcessor {
   private readonly ring: AudioRing;
   private readonly shared: boolean;
   private quanta = 0;
+  private received = 0; // running total of samples posted to this side, for the main thread's fill estimate
 
   constructor(options: { processorOptions: { header?: Int32Array; data?: Float32Array } }) {
     super();
@@ -25,6 +27,7 @@ class RingProcessor extends AudioWorkletProcessor {
     this.port.onmessage = (e: MessageEvent): void => {
       const m = e.data;
       if (m.t === 'push') {
+        this.received += m.n;
         this.ring.write(m.samples, m.n);
         this.port.postMessage({ t: 'return', samples: m.samples }, [m.samples.buffer]); // hand the buffer back for reuse
       }
@@ -38,7 +41,7 @@ class RingProcessor extends AudioWorkletProcessor {
     this.ring.read(first, first.length);
     for (let c = 1; c < channels.length; c++) channels[c].set(first);
     if (!this.shared && ++this.quanta % REPORT_EVERY === 0) {
-      this.port.postMessage({ t: 'stat', avail: this.ring.available(), underruns: this.ring.underruns() });
+      this.port.postMessage({ t: 'stat', received: this.received, avail: this.ring.available(), at: currentTime, underruns: this.ring.underruns() });
     }
     return true;
   }

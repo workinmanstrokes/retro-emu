@@ -73,10 +73,11 @@ export async function boot(root: HTMLElement): Promise<void> {
     onBreak: (kind, value) => panel?.onBreak(kind, value),
     beforeTick: () => pads.poll(),
     onVideo: () => video.draw(core.frame()),
-    onFrame: (ms, ran) => {
+    onStart: () => stats.breakGap(),
+    onFrame: (ms, ran, ts) => {
       if (ran > 0) hub.frameDone();
+      stats.record(ts, ms, ran, audio.underruns());
       const t = now();
-      stats.record(t, ms, ran, audio.underruns());
       if (statsOn && t - statsShownAt > 250) { statsShownAt = t; statsBox.textContent = Stats.format(stats.snapshot(t)); }
     },
     onError: (message) => { fatalMsg.textContent = message; fatal.hidden = false; document.body.dataset.state = 'stopped'; },
@@ -88,11 +89,12 @@ export async function boot(root: HTMLElement): Promise<void> {
     welcome.hidden = true;
     fatal.hidden = true;
     document.body.dataset.state = 'playing';
+    stats.begin(now(), audio.underruns()); // the pass-bar numbers count from the game's start
     video.draw(core.frame());
   };
 
   // ---- menu, picker, input -------------------------------------------------------------------------
-  const picker = createRomPicker((name, bytes) => { void session.openRom(name, bytes); });
+  const picker = createRomPicker((name, bytes) => { void session.openRom(name, bytes); }, notify);
   openBtn.addEventListener('click', picker.open);
   const menu = createMenu({
     openRom: picker.open,
@@ -101,7 +103,7 @@ export async function boot(root: HTMLElement): Promise<void> {
     saveState: (s) => { void session.saveState(s); },
     loadState: (s) => { void session.loadState(s); },
     reset: (hard) => { fatal.hidden = true; session.reset(hard); },
-    toggleStats: () => { statsOn = !statsOn; statsBox.hidden = !statsOn; return statsOn; },
+    toggleStats: () => { statsOn = !statsOn; statsBox.hidden = !statsOn; statsShownAt = 0; return statsOn; },
     debugAvailable: () => !!core.debug,
     toggleDebug: () => panel?.toggle(),
   });

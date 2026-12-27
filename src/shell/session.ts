@@ -6,10 +6,12 @@ import type { Store } from './storage';
 export interface Notice { kind: 'info' | 'warn' | 'error'; text: string }
 
 export const STORAGE_WARNING = 'Saved games are unavailable on this device right now.';
-interface Pace { readonly running: boolean; start(): void; pause(): void }
+interface Pace { readonly running: boolean; start(): void; pause(): void; unlockAudio?(): void }
 
 export class Session {
   private hasGame = false;
+  /** True when the stored battery save could not be read: the game runs on blank RAM that must never replace it. */
+  private batteryUnsafe = false;
   /** Called after a game is loaded (title shown, layout chosen). */
   onLoaded?: (name: string, detail: string) => void;
 
@@ -19,7 +21,7 @@ export class Session {
 
   /** What the page-hide handler should write: the current game's cartridge RAM, if it has any. */
   battery(): { id: number; ram: Uint8Array | null } | null {
-    return this.hasGame ? { id: this.core.romId(), ram: this.core.batteryRam() } : null;
+    return this.hasGame && !this.batteryUnsafe ? { id: this.core.romId(), ram: this.core.batteryRam() } : null;
   }
 
   async flushBattery(): Promise<void> {
@@ -51,10 +53,14 @@ export class Session {
       return false;
     }
     this.hasGame = true;
-    const saved = await this.soft(failed, () => this.store.loadBattery(this.core.romId()));
-    if (saved) await this.soft(failed, async () => this.core.loadBatteryRam(saved));
+    const loadFailed = { v: false };
+    const saved = await this.soft(loadFailed, () => this.store.loadBattery(this.core.romId()));
+    if (saved) await this.soft(loadFailed, async () => this.core.loadBatteryRam(saved));
+    this.batteryUnsafe = loadFailed.v;
+    if (loadFailed.v) failed.v = true;
     await this.soft(failed, () => this.store.rememberRom(name, bytes));
     this.pace.start(); // the game is loaded: nothing after this may leave it paused
+    this.pace.unlockAudio?.(); // opening a file is a user gesture: the sound may start now
     try {
       this.notify({ kind: 'info', text: `Loaded ${name}.` });
       this.onLoaded?.(name, r.detail);
