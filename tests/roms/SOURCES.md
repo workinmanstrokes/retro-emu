@@ -10,14 +10,39 @@ No game ROMs or BIOS files are used.
 
 ## Homebrew games (playtest)
 
-Freely licensed games used only by `tests/e2e/playtest.spec.ts`. Each is one release asset, pinned by URL and SHA-256
-(the fetch script refuses a download whose checksum differs), cached in `tests/roms/cache/homebrew/` and never committed.
-All three licences allow free use and redistribution, but the ROMs are still fetched rather than stored in the repo.
+Used only by `tests/e2e/playtest.spec.ts`. Each is one release asset, pinned by URL and SHA-256 (the fetch script hashes
+a cached copy too and re-downloads on a mismatch, and refuses a download whose checksum differs). They are cached in
+`tests/roms/cache/homebrew/` and are fetch-only: this repository never stores or redistributes them. Licences were read
+from each repo's LICENSE file and also from its README and credits, to find any art, music or code under other terms.
 
 | Game | Mapper | Release asset (URL) | Tag commit | SHA-256 | Licence |
 | --- | --- | --- | --- | --- | --- |
-| Nova the Squirrel 1.0.6a (NovaSquirrel), has music | MMC1 (mapper 1), 256 KB PRG, battery | https://github.com/NovaSquirrel/NovaTheSquirrel/releases/download/v1.0.6a/nova.nes | `02a3913f72713ec2e3d1c34fbd39541cd45179a0` | `e4780e90b9d1587489bfb797d2ca395be21371ea9262fa9f87f99324ec6960ab` | GPL-3.0 (`LICENSE.txt` in the repo) |
-| nes-runner v1 (Zorchenhimer), has music | MMC1 (mapper 1), 64 KB PRG, battery | https://github.com/zorchenhimer/nes-runner/releases/download/v1/runner.nes | `47537be0ccb8baeb8462547a1c08888ee2a6cfac` | `1a67bfabdde2d96eacb04eb7f9d17e8da6c082d4976c318315fe31e2d19b4384` | MIT (`LICENSE.md`) |
-| Twin Dragons alpha-v1.0 (Garydos) | NROM (mapper 0) | https://github.com/Garydos/twin-dragons-nes/releases/download/alpha-v1.0/twin_dragons.nes | `d9dcae399fb7908d739d91feaf6b1b64fec60c12` | `dc03a714636b0fd0cf2246475073baba1fcc82ba9d4ac7e55cac5ea8804f0598` | zlib (`LICENSE`) |
+| nes-runner v1 (Zorchenhimer), has music | MMC1 (mapper 1), battery | https://github.com/zorchenhimer/nes-runner/releases/download/v1/runner.nes | `47537be0ccb8baeb8462547a1c08888ee2a6cfac` | `1a67bfabdde2d96eacb04eb7f9d17e8da6c082d4976c318315fe31e2d19b4384` | MIT |
+| Thwaite v0.04 (Damian Yerrick), has music | NROM (mapper 0) | https://github.com/pinobatch/thwaite-nes/releases/download/v0.04/thwaite.nes | `ccd27ccbe3e201755b86c1b5f932b2e11ba74110` | `a2df24d9c9f72e56c2fdc4c703becc47a5700ad0158da8208247635ebeb3779c` | GPL-3.0-or-later |
+| RHDE: Furniture Fight v0.07 (Damian Yerrick) | NROM (mapper 0), CHR RAM | https://github.com/pinobatch/rhde-nes/releases/download/v0.07/rhde.nes | `71b18aeb54fefa16373cb3ad2996a2aff90181b5` | `b2c4748a5b3651e393572046daf126213653b58b55472cdfdf4b863834dd0241` | GNU All-Permissive License |
 
-No MMC3 homebrew with a clear licence and a prebuilt release was found; MMC3 is covered by the `mmc3_test_2` suite instead.
+What the README, credits and licence notes say, per game:
+
+- **nes-runner** ([README](https://github.com/zorchenhimer/nes-runner/blob/47537be0ccb8baeb8462547a1c08888ee2a6cfac/README.md), [LICENSE.md](https://github.com/zorchenhimer/nes-runner/blob/47537be0ccb8baeb8462547a1c08888ee2a6cfac/LICENSE.md)):
+  the README states "MIT" for the whole repo and names no separate asset terms; the repo has one contributor.
+  Two things are not spelled out and are noted rather than assumed: the music was commissioned (commit "Add final music"),
+  and the sound driver in `sound/` is the FamiTracker NSF driver by jsr, which carries no licence text in the repo.
+  The use here (fetching the author's own release for local testing, never redistributing it) rests on the repo-wide MIT grant.
+- **Thwaite** ([README](https://github.com/pinobatch/thwaite-nes/blob/ccd27ccbe3e201755b86c1b5f932b2e11ba74110/README.md)):
+  credits list program, graphics and music by Damian Yerrick, plus extra music by Beethoven (public domain). The program
+  is GPL-3.0-or-later; some less game-specific source files are under a zlib-like licence. GPL conditions apply to anyone who
+  redistributes it (source offer, same licence); this repo does not redistribute it.
+- **RHDE** ([README](https://github.com/pinobatch/rhde-nes/blob/71b18aeb54fefa16373cb3ad2996a2aff90181b5/README.md)):
+  distributed under the GNU All-Permissive License (copying and distribution permitted in any medium without royalty if the
+  notice is kept); one author, no third-party assets named.
+
+Dropped after checking (so not fetched):
+
+- **Nova the Squirrel** (GPL-3.0 code, but the [README](https://github.com/NovaSquirrel/NovaTheSquirrel/blob/master/README.md)
+  puts graphics and levels under CC BY-NC-SA 4.0 and says: "Do not involve this game with AI-assisted projects. I do not
+  want it to be used to demo or promote anything that was not 100% made by humans", and prefers it not be bundled). This
+  project is AI-assisted, so the author's stated wish is respected.
+- **Twin Dragons** (zlib code, but its [README](https://github.com/Garydos/twin-dragons-nes/blob/master/README.md) lists
+  artwork from another author under CC-BY 3.0 and music and sound effects by Shiru marked "all rights reserved").
+
+No MMC3 homebrew with a clearly stated licence and a prebuilt release was found; MMC3 is covered by the `mmc3_test_2` suite.

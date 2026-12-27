@@ -1,27 +1,30 @@
 // Playtest gate: three freely licensed homebrew games, 60 s each at phone size with touch on, played in three
 // styles back to back (idle, random taps, a scripted sensible input). Asserts no page or console errors, bounded
 // JS heap growth, no stall over 100 ms, and that a save state taken at 30 s loads back to identical memory.
-// PLAYTEST_RECORD=1 also saves each session as a Playwright trace in test-results/recordings/ (baseline for later diffs).
-// Needs `npm run fetch-roms`. Run it alone on a quiet machine: the stall check measures real time.
+// Needs `npm run fetch-roms`. Run it alone: it measures real time.
+// Gates (ruling R9, see tests/playtest/gates.ts): the hard stall gate is the emulator's own work per animation tick
+// (< 100 ms). The gap between animation frames is always measured and printed, but asserted (< 100 ms) only with
+// PLAYTEST_STRICT=1: it also depends on the browser and the PC, so use strict mode on a quiet machine or in CI.
+// PLAYTEST_RECORD=1 also saves a Playwright trace per game in test-results/recordings/ (baseline for later diffs) and
+// asserts no stall, because the trace's screenshot capture stalls the page (tick work 340 ms, gaps 1 s measured).
+// PLAYTEST_NOOP_LOAD=1 swaps loadState for a no-op: the save-state check must then fail (proof it is not vacuous).
 import { existsSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, test, type CDPSession, type Page } from '@playwright/test';
+import { checkPlaytest, playtestMode } from '../playtest/gates';
 
 const CACHE = resolve(dirname(fileURLToPath(import.meta.url)), '..', 'roms', 'cache', 'homebrew');
 const GAMES = [
-  { id: 'nova', file: 'nova.nes', label: 'Nova the Squirrel (MMC1, music)' },
   { id: 'runner', file: 'runner.nes', label: 'nes-runner (MMC1, music)' },
-  { id: 'twin-dragons', file: 'twin_dragons.nes', label: 'Twin Dragons (NROM)' },
+  { id: 'thwaite', file: 'thwaite.nes', label: 'Thwaite (NROM, music)' },
+  { id: 'rhde', file: 'rhde.nes', label: 'RHDE: Furniture Fight (NROM)' },
 ];
 const PHASE_MS = 20_000; // idle, then random taps, then scripted: 60 s in all
 const SAVE_AT_MS = 30_000; // inside the random-tap phase
 const MAX_HEAP_GROWTH = 20 * 1024 * 1024;
-const MAX_STALL_MS = 100;
-// PLAYTEST_RECORD=1 saves a Playwright trace per game (with screenshots) to test-results/recordings/. The screenshot
-// capture itself stalls the page now and then (measured: gaps up to ~1 s with it on, about 50-70 ms with it off), so a
-// recording run reports the gap but does not assert it; the normal run, with no recording, is the stall gate.
-const RECORD = process.env.PLAYTEST_RECORD === '1';
+const MODE = playtestMode(process.env);
+const RECORD = MODE.record;
 
 /** Small seeded generator so a failing run can be replayed. */
 function rng(seed: number): () => number {
@@ -58,7 +61,7 @@ test.describe('playtest, 412x915 with touch', () => {
   test.setTimeout(240_000);
 
   for (const game of GAMES) {
-    test(game.label, async ({ page, context }, info) => {
+    test(game.label, async ({ page, context }) => {
       const path = resolve(CACHE, game.file);
       test.skip(!existsSync(path), 'run npm run fetch-roms first');
 
@@ -128,13 +131,24 @@ test.describe('playtest, 412x915 with touch', () => {
         await page.evaluate(() => (window as any).__retro.scheduler.pause());
         Object.assign(saved, await page.evaluate(snap));
         await page.evaluate(() => (window as any).__retro.scheduler.start());
-        await sleep(1500); // the game moves on, so a no-op load could not pass
+        // Play on with input for 1.5 s so the game moves on even from a static screen (a no-op load could not pass).
+        const driveEnd = Date.now() + 1500;
+        for (let i = 0; Date.now() < driveEnd; i++) {
+          const ang = (i % 4) * (Math.PI / 2);
+          await fingers.press(7, dpad.x + Math.cos(ang) * 45, dpad.y + Math.sin(ang) * 45);
+          await tapPad((['a', 'start', 'b'] as const)[i % 3], 90, 8);
+          await sleep(120);
+          await fingers.lift(7);
+        }
         await page.evaluate(() => (window as any).__retro.scheduler.pause());
-        const moved = await page.evaluate(() => [...(window as any).__retro.core.debug.readMemory('cpu', 0, 0x800)]);
+        const moved = await page.evaluate(snap);
+        // The check is only meaningful if play really moved the machine on between the save and the load.
+        expect(moved.state, 'the game moved on after the save (full state differs)').not.toEqual(saved.state);
+        expect(moved.cpu, 'the game moved on after the save (CPU RAM differs)').not.toEqual(saved.cpu);
+        if (process.env.PLAYTEST_NOOP_LOAD === '1') await page.evaluate(() => { (window as any).__retro.core.loadState = () => ({ ok: true }); });
         const ok = await page.evaluate((s: number[]) => (window as any).__retro.core.loadState(new Uint8Array(s)).ok, saved.state);
         expect(ok, 'the 30 s save state loads').toBe(true);
         loadedBack = await page.evaluate(snap);
-        info.annotations.push({ type: 'ram-changed-before-load', description: String(moved.some((v, i) => v !== saved.cpu[i])) });
         await page.evaluate(() => (window as any).__retro.scheduler.start());
         await page.evaluate(() => { const m = (window as any).__mon; m.last = 0; m.on = true; });
         saveDone = true;
@@ -193,7 +207,9 @@ test.describe('playtest, 412x915 with touch', () => {
       expect(end.halted, 'the CPU never hit an undefined opcode').toBeNull();
       expect(end.state).toBe('playing');
       expect(growth, 'JS heap growth').toBeLessThan(MAX_HEAP_GROWTH);
-      if (!RECORD) expect(end.maxGap, 'longest gap between animation frames (ms)').toBeLessThan(MAX_STALL_MS);
+      const gate = checkPlaytest({ tickWorkMs: worstWork, frameGapMs: end.maxGap }, MODE);
+      for (const n of gate.notes) console.log(`[playtest] ${game.id}: note: ${n}`);
+      expect(gate.failures, 'stall gate').toEqual([]);
       expect(saveDone, 'the 30 s save check ran').toBe(true);
       expect(loadedBack!.cpu, 'CPU RAM after loading the 30 s state').toEqual(saved.cpu);
       expect(loadedBack!.oam, 'OAM after loading').toEqual(saved.oam);
@@ -208,7 +224,7 @@ test.describe('playtest, 412x915 with touch', () => {
 test.describe('quick taps, 412x915 with touch', () => {
   test.use({ viewport: { width: 412, height: 915 }, hasTouch: true, isMobile: true });
   test('a zero-length tap on Start still starts the game', async ({ page }) => {
-    const path = resolve(CACHE, 'nova.nes');
+    const path = resolve(CACHE, 'thwaite.nes');
     test.skip(!existsSync(path), 'run npm run fetch-roms first');
     await page.goto('/');
     await page.waitForSelector('body[data-ready="1"]');

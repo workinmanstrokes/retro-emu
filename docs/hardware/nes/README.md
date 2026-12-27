@@ -164,12 +164,19 @@ See `ppu.md` section 3 for the per-dot detail.
 
 `tests/e2e/playtest.spec.ts` plays three freely licensed homebrew games (listed with URL, checksum and licence in
 `tests/roms/SOURCES.md`) for 60 s each at 412x915 with touch: 20 s idle, 20 s random taps, 20 s scripted input.
-It checks for page and console errors, JS heap growth under 20 MB, no gap between animation frames over 100 ms,
-and that a save state taken at 30 s loads back to identical RAM, OAM and cartridge RAM.
+It checks for page and console errors, JS heap growth under 20 MB, and that a save state taken at 30 s loads back to
+identical RAM, OAM and cartridge RAM (the test first asserts that play really changed the state between the save and the load).
+
+**Stall gate (ruling R9).** The hard gate is the emulator's own work per animation tick, under 100 ms. The longest gap
+between animation frames is always measured and printed, but asserted (under 100 ms) only in strict mode, because it also
+depends on the browser and the PC. Run strict mode on a quiet machine or in CI:
+`PLAYTEST_STRICT=1 npx playwright test tests/e2e/playtest.spec.ts` (PowerShell: `$env:PLAYTEST_STRICT='1'` first). The logic
+is in `tests/playtest/gates.ts` with unit tests. `PLAYTEST_NOOP_LOAD=1` makes `loadState` a no-op and must make the test fail.
 
 **Recorded sessions.** The Ruflo MCP (`ruflo-browser` `browser-record`) was not usable from the session that wrote
 this (its daemon could not create its state folder), so each playtest is saved as a Playwright trace instead, as the
-baseline for later screenshot diffs: `test-results/recordings/nova.zip`, `runner.zip` and `twin-dragons.zip`
+baseline for later screenshot diffs: `test-results/recordings/runner.zip`, `thwaite.zip` and `rhde.zip`
 (git-ignored, so they live on the machine that ran the test). Regenerate them with
-`npm run fetch-roms && PLAYTEST_RECORD=1 npx playwright test tests/e2e/playtest.spec.ts` (in PowerShell: `$env:PLAYTEST_RECORD='1'` first; a recording run reports the frame gap but does not assert it, because the trace's screenshot capture adds stalls), and view one with
-`npx playwright show-trace test-results/recordings/nova.zip`. No ruflo-browser session ids exist.
+`npm run fetch-roms && PLAYTEST_RECORD=1 npx playwright test tests/e2e/playtest.spec.ts` (a recording run asserts no stall: the trace capture itself stalls the page,
+and it adds stalls), and view one with
+`npx playwright show-trace test-results/recordings/runner.zip`. No ruflo-browser session ids exist.
