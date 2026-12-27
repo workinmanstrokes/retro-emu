@@ -19,27 +19,31 @@ export interface SchedulerHooks {
   beforeTick?(): void;
   /** After a tick that ran frames: draw the picture. */
   onVideo?(): void;
-  /** After every tick: work time in ms (emulation + drawing) and the number of frames run. */
-  onFrame?(ms: number, ran: number): void;
+  /** After every tick: work time in ms (emulation + drawing), the number of frames run, and the timestamp of the
+   * animation frame that drove it (the gap between two of these is the frame time the player sees). */
+  onFrame?(ms: number, ran: number, frameTs: number): void;
+  /** The loop (re)started: the time since the last tick was a pause, not a frame. */
+  onStart?(): void;
   /** The debugger stopped the frame on a breakpoint. The scheduler has already paused itself. */
   onBreak?(kind: BreakKind, value: number): void;
   /** The core threw or halted. The scheduler has already paused itself. */
   onError?(message: string): void;
-  raf?: (cb: () => void) => number;
+  raf?: (cb: (ts?: number) => void) => number;
   caf?: (id: number) => void;
 }
 
 export class Scheduler {
   private active = false;
   private resumeOnVisible = false;
+  private gameLoaded = false;
   private handle = 0;
   private readonly buf = new Float32Array(8192);
-  private readonly loop = (): void => {
+  private readonly loop = (ts?: number): void => {
     if (!this.active) return;
-    this.tick();
+    this.tick(ts);
     if (this.active && this.raf) this.handle = this.raf(this.loop);
   };
-  private readonly raf: ((cb: () => void) => number) | undefined;
+  private readonly raf: ((cb: (ts?: number) => void) => number) | undefined;
   private readonly caf: ((id: number) => void) | undefined;
 
   constructor(private readonly core: Core, private readonly audio: AudioOut, private readonly now: () => number, private readonly hooks: SchedulerHooks = {}) {
@@ -51,7 +55,9 @@ export class Scheduler {
 
   start(): void {
     if (this.active) return;
+    this.gameLoaded = true;
     this.active = true;
+    this.hooks.onStart?.();
     if (this.raf) this.handle = this.raf(this.loop);
   }
 
@@ -67,15 +73,18 @@ export class Scheduler {
       this.resumeOnVisible = this.active;
       this.pause();
       void this.audio.suspend().catch(() => {});
-    } else if (this.resumeOnVisible) {
-      this.resumeOnVisible = false;
-      void this.audio.resume().catch(() => {}); // refused until the player has tapped once; the pacing sink covers it
-      this.start();
+    } else {
+      // Sound comes back whenever a game is loaded (a first game on Android starts only after a tap, which counts).
+      if (this.gameLoaded) this.unlockAudio();
+      if (this.resumeOnVisible) { this.resumeOnVisible = false; this.start(); }
     }
   }
 
+  /** Starts the sound; the browser refuses until the player has tapped once (the pacing sink covers it). */
+  unlockAudio(): void { void this.audio.resume().catch(() => {}); }
+
   /** One animation tick. Public so tests (and the loop) drive it. Returns the number of frames run. */
-  tick(): number {
+  tick(frameTs?: number): number {
     if (!this.active) return 0;
     this.hooks.beforeTick?.();
     const t0 = this.now();
@@ -102,7 +111,7 @@ export class Scheduler {
     } catch (e) {
       this.fail(`The emulator stopped: ${e instanceof Error ? e.message : String(e)}`);
     }
-    this.hooks.onFrame?.(this.now() - t0, ran);
+    this.hooks.onFrame?.(this.now() - t0, ran, frameTs ?? t0);
     return ran;
   }
 

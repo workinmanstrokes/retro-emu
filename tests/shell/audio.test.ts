@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import { AudioRing } from '../../src/shell/audio-ring';
-import { ClockedSink } from '../../src/shell/audio';
+import { ClockedSink, WorkletAudio } from '../../src/shell/audio';
+import { FillEstimator } from '../../src/shell/audio-fill';
 import { BufferPool, PooledSender } from '../../src/shell/audio-pool';
 import { Clock } from './fakes';
 
@@ -151,5 +152,68 @@ describe('PooledSender', () => {
     sender.giveBack(new Float32Array(4));
     sender.send(Float32Array.from([9]), 1);
     expect(sent.map((s) => s.data)).toEqual([[1, 2], [9]]);
+  });
+});
+
+describe('message-path fill estimate (sent minus consumed, exactly)', () => {
+  const RATE = 48000;
+  /** A WorkletAudio over a fake context and port; `report` delivers a worklet stat message. */
+  function make() {
+    const ctx = { currentTime: 0, state: 'running', sampleRate: RATE, addEventListener() {},
+      async suspend() { ctx.state = 'suspended'; }, async resume() { ctx.state = 'running'; } };
+    const port: { onmessage: ((e: { data: any }) => void) | null; posted: any[]; postMessage(m: any): void } = { onmessage: null, posted: [], postMessage(m) { this.posted.push(m); } };
+    const audio = new WorkletAudio(ctx as any, { port } as any, null, () => 0);
+    const report = (received: number, avail: number, at: number, underruns = 0): void => port.onmessage!({ data: { t: 'stat', received, avail, at, underruns } });
+    return { ctx, audio, report, port };
+  }
+
+  test('chunks sent after the worklet took its measurement still count as queued when the report arrives', () => {
+    const { ctx, audio, report } = make();
+    audio.push(new Float32Array(1000), 1000);
+    audio.push(new Float32Array(500), 500);
+    ctx.currentTime = 0.002;
+    report(1000, 1000, 0.001); // measured when only the first chunk had arrived, and nothing was consumed yet
+    expect(audio.buffered()).toBeCloseTo(1500 - 0.001 * RATE, 3); // 500 still in flight + 1000 queued - 1 ms played
+  });
+
+  test('a report that arrives late does not lose what was sent in between, nor double-count what it already contains', () => {
+    const { ctx, audio, report } = make();
+    audio.push(new Float32Array(800), 800);
+    report(800, 800, 0); // everything arrived
+    audio.push(new Float32Array(800), 800); // sent after the measurement
+    ctx.currentTime = 0.01;
+    expect(audio.buffered()).toBeCloseTo(1600 - 0.01 * RATE, 3);
+    report(1600, 1300, 0.01); // 300 consumed by the time the second chunk landed... all accounted for exactly
+    expect(audio.buffered()).toBeCloseTo(1300, 3);
+  });
+
+  test('the estimate never goes below zero when the worklet starves, and underruns come from the report', () => {
+    const { ctx, audio, report } = make();
+    audio.push(new Float32Array(100), 100);
+    report(100, 100, 0, 3);
+    ctx.currentTime = 1;
+    expect(audio.buffered()).toBe(0);
+    expect(audio.underruns()).toBe(3);
+  });
+
+  test('suspend clears the worklet and the estimate; chunks still in flight before it are not lost track of', async () => {
+    const { audio, report, port } = make();
+    audio.push(new Float32Array(400), 400);
+    await audio.suspend();
+    expect(port.posted.at(-1)).toEqual({ t: 'clear' });
+    expect(audio.buffered()).toBeGreaterThanOrEqual(0);
+    report(400, 0, 0); // the in-flight chunk landed, then the clear emptied the ring
+    await audio.resume();
+    expect(audio.buffered()).toBe(0);
+  });
+});
+
+describe('FillEstimator', () => {
+  test('fill = queued at the report + sent since it was received, minus what played since', () => {
+    const e = new FillEstimator();
+    e.sent(1000);
+    e.report(600, 500, 1);
+    expect(e.fill(1.01, 1000)).toBeCloseTo(500 + 400 - 10, 6);
+    expect(e.fill(5, 1000)).toBe(0);
   });
 });

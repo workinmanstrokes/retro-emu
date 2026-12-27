@@ -7,7 +7,11 @@ export const MAX_TICK_WORK_MS = 100;
 export const MAX_FRAME_GAP_MS = 100;
 
 export interface PlaytestMode { strict: boolean; record: boolean }
-export interface Measured { tickWorkMs: number; frameGapMs: number }
+/** The audio queue holds about 3 frames (50 ms): a main-thread stall that long starves it whatever the audio code does. */
+export const AUDIO_STALL_MS = 50;
+
+/** `underruns` (message-path runs only): audio underruns after warm-up, outside the save-state check. */
+export interface Measured { tickWorkMs: number; frameGapMs: number; underruns?: number }
 
 export function playtestMode(env: Record<string, string | undefined>): PlaytestMode {
   return { strict: env.PLAYTEST_STRICT === '1', record: env.PLAYTEST_RECORD === '1' };
@@ -24,6 +28,12 @@ export function checkPlaytest(m: Measured, mode: PlaytestMode): { failures: stri
   if (m.frameGapMs >= MAX_FRAME_GAP_MS) {
     if (gapAsserted) failures.push(`frame gap ${m.frameGapMs.toFixed(1)} ms (limit ${MAX_FRAME_GAP_MS}, strict)`);
     else notes.push(`frame gap ${m.frameGapMs.toFixed(1)} ms is over ${MAX_FRAME_GAP_MS} but not asserted (set PLAYTEST_STRICT=1, without PLAYTEST_RECORD, to assert it)`);
+  }
+  if (m.underruns !== undefined && m.underruns > 0) {
+    // Without a stall long enough to drain the queue an underrun is the audio path's own fault; with one, it is the
+    // PC (as with the frame gap, only a strict run on a quiet machine asserts it).
+    if (m.frameGapMs < AUDIO_STALL_MS || mode.strict) failures.push(`${m.underruns} audio underruns after warm-up (worst frame gap ${m.frameGapMs.toFixed(1)} ms${mode.strict ? ', strict' : ', no stall to explain them'})`);
+    else notes.push(`${m.underruns} audio underruns after warm-up, with a ${m.frameGapMs.toFixed(1)} ms stall that drains the ${AUDIO_STALL_MS} ms queue; not asserted (PLAYTEST_STRICT=1 asserts)`);
   }
   return { failures, notes };
 }
