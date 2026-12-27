@@ -1,0 +1,27 @@
+name: CI
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Cache test ROMs
+        uses: actions/cache@v4
+        with:
+          path: tests/roms/cache
+          key: test-roms-${{ hashFiles('scripts/fetch-test-roms.mjs') }}
+      - run: npm run fetch-roms
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - run: npm test
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:e2e -- --pass-with-no-tests
+      - run: npm run build
