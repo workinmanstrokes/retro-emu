@@ -181,3 +181,6 @@ Task 12: implementer dispatched (sonnet), BASE 56a8020
 Task 12: implementer DONE_WITH_CONCERNS 9ef6c9d (556 tests, e2e 46/46; sw cache hash; pages.yml deploys on push to main; offline checked in Edge only); review dispatched (sonnet)
 Task 12: review — spec ✅, Needs fixes (Important: precache addAll goes through HTTP cache → stale index.html under new cache name). Fix round 1 sent to implementer.
 Task 12: fix round 1 → 19dec5a (precache cache:'reload'; match within own cache; 558 tests, PWA e2e 6/6). Scoped re-review NOT yet run (usage limit) — next session: re-review ae..19dec5a, then mark Task 12 complete.
+Task 12: re-review round 1 — Approved.
+Task 12: minor (deferred): old pages lose lazy assets after skipWaiting/claim update (no controllerchange reload); hash test trivial / closeBundle untested / outDir not resolved against root; pages.yml: pages+id-token perms on build job, cancel-in-progress true, workflow_dispatch from any ref, no assertion ROM suites ran; icon.svg no trailing newline; sw tests placed above `built`; dead global caches.match in mock.
+Task 12: complete (commits 56a8020..19dec5a, review clean after 1 fix round)

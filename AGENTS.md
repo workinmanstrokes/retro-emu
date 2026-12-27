@@ -9,7 +9,7 @@ retro-emu: one TypeScript web app emulating the NES, then SNES, then Genesis, fo
 ## Where the state lives
 - Current plan: `docs/superpowers/plans/2026-12-23-nes-stage.md` (spec in `docs/superpowers/specs/`).
 - Progress ledger: `.superpowers/sdd/2026-12-23-nes-stage/progress.md` (git-ignored, on the main PC). A committed copy for agents on other devices: `docs/progress/nes-stage-progress.md` (snapshot; refresh it when you stop). Work happens on branch `claude/nes-stage`.
-- Status (2026-12-27): steps 1-11 done and reviewed (CPU, PPU, APU, mappers 0-4, phone shell, debug panel). Step 12 (installable offline PWA) built with one fix round (commit 19dec5a); its scoped re-review is still to run. Step 13 (playtest, the user's Galaxy S25 check, merge to main) not started. Merging to `main` deploys to GitHub Pages: only after the user's phone check.
+- Status (2026-12-27): steps 1-11 done and reviewed (CPU, PPU, APU, mappers 0-4, phone shell, debug panel). Step 12 (installable offline PWA) done and reviewed (19dec5a). Step 13 (playtest, the user's Galaxy S25 check, merge to main) not started. Merging to `main` deploys to GitHub Pages: only after the user's phone check.
 - Trust that file and `git log` over your own memory or chat history. Resume from the first unfinished item it lists.
 - Hindsight (shared bank `shared`) holds short facts and decisions. Recall at the start, retain at wrap-up, tag `project:retro-emu`.
 
