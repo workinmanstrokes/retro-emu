@@ -4,9 +4,9 @@ import type { InputHub } from './input';
 import { dpadMask } from './input';
 import { NES_LAYOUT } from './layouts/nes';
 
-const buzz = (): void => { navigator.vibrate?.(10); };
+export function mountTouchPad(host: HTMLElement, hub: InputHub, haptics: () => boolean = () => true): void {
 
-export function mountTouchPad(host: HTMLElement, hub: InputHub): void {
+  const buzz = (): void => { if (haptics()) navigator.vibrate?.(10); };
   const layout = NES_LAYOUT;
   let dpad = 0;
   let buttons = 0;
@@ -23,6 +23,7 @@ export function mountTouchPad(host: HTMLElement, hub: InputHub): void {
     pad.append(arm);
   }
   let rect: DOMRect | null = null;
+  let dpadPointer: number | null = null; // only the first finger on the D-pad steers it
   const aim = (e: PointerEvent): void => {
     if (!rect) return;
     const was = dpad;
@@ -30,10 +31,11 @@ export function mountTouchPad(host: HTMLElement, hub: InputHub): void {
     pad.dataset.dir = String(dpad);
     if (dpad !== was) { if (dpad && !was) buzz(); publish(); }
   };
-  pad.addEventListener('pointerdown', (e) => { e.preventDefault(); pad.setPointerCapture(e.pointerId); rect = pad.getBoundingClientRect(); aim(e); });
-  pad.addEventListener('pointermove', (e) => { if (pad.hasPointerCapture(e.pointerId)) aim(e); });
-  const release = (): void => { dpad = 0; pad.dataset.dir = '0'; publish(); };
+  pad.addEventListener('pointerdown', (e) => { e.preventDefault(); if (dpadPointer !== null) return; dpadPointer = e.pointerId; pad.setPointerCapture(e.pointerId); rect = pad.getBoundingClientRect(); aim(e); });
+  pad.addEventListener('pointermove', (e) => { if (e.pointerId === dpadPointer) aim(e); });
+  const release = (e: PointerEvent): void => { if (e.pointerId !== dpadPointer) return; dpadPointer = null; dpad = 0; pad.dataset.dir = '0'; publish(); };
   for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture'] as const) pad.addEventListener(ev, release);
+  pad.addEventListener('contextmenu', (e) => e.preventDefault());
 
   // B, A, Select, Start
   const group = document.createElement('div');
@@ -45,8 +47,9 @@ export function mountTouchPad(host: HTMLElement, hub: InputHub): void {
     el.dataset.control = b.id;
     el.textContent = b.label;
     el.style.setProperty('--min', `${b.minSize}px`);
-    el.addEventListener('pointerdown', (e) => { e.preventDefault(); el.setPointerCapture(e.pointerId); el.classList.add('down'); buttons |= b.bit; buzz(); publish(); });
-    const up = (): void => { el.classList.remove('down'); buttons &= ~b.bit; publish(); };
+    const fingers = new Set<number>();
+    el.addEventListener('pointerdown', (e) => { e.preventDefault(); el.setPointerCapture(e.pointerId); if (!fingers.size) buzz(); fingers.add(e.pointerId); el.classList.add('down'); buttons |= b.bit; publish(); });
+    const up = (e: PointerEvent): void => { fingers.delete(e.pointerId); if (fingers.size) return; el.classList.remove('down'); buttons &= ~b.bit; publish(); };
     for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture'] as const) el.addEventListener(ev, up);
     el.addEventListener('contextmenu', (e) => e.preventDefault());
     group.append(el);

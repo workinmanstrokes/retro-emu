@@ -58,8 +58,9 @@ button { font: inherit; color: inherit; }
 #menu .slots button { text-align: center; padding: 0; border: 1px solid var(--line); }
 
 /* ---- touch pad ---- */
-.controls { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 16px 12px; min-height: 0; }
-.dpad { position: relative; width: var(--dpad-size, 132px); height: var(--dpad-size, 132px); flex: none; touch-action: none; }
+.controls { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 16px calc(12px + var(--control-lift, 0px)); min-height: 0; }
+.dpad, .buttons { opacity: var(--control-opacity, 1); }
+.dpad { position: relative; width: calc(var(--dpad-size, 132px) * var(--control-scale, 1)); height: calc(var(--dpad-size, 132px) * var(--control-scale, 1)); flex: none; touch-action: none; }
 .dpad .arm { position: absolute; background: var(--pad); border-radius: 8px; }
 .dpad .up, .dpad .down { left: 34%; width: 32%; height: 40%; }
 .dpad .up { top: 0; } .dpad .down { bottom: 0; }
@@ -67,10 +68,10 @@ button { font: inherit; color: inherit; }
 .dpad .left { left: 0; } .dpad .right { right: 0; }
 .dpad::after { content: ''; position: absolute; left: 34%; top: 34%; width: 32%; height: 32%; background: var(--pad); }
 .buttons { display: grid; grid-template-columns: repeat(2, minmax(var(--min, 56px), 1fr)); gap: 10px; align-items: center; justify-items: center; }
-.pad-btn { min-width: var(--min); min-height: var(--min); border: 2px solid var(--line); background: var(--pad); touch-action: none; font-weight: 700; }
-.pad-btn.a, .pad-btn.b { width: 64px; height: 64px; border-radius: 50%; }
+.pad-btn { min-width: calc(var(--min) * var(--control-scale, 1)); min-height: calc(var(--min) * var(--control-scale, 1)); border: 2px solid var(--line); background: var(--pad); touch-action: none; font-weight: 700; }
+.pad-btn.a, .pad-btn.b { width: calc(64px * var(--control-scale, 1)); height: calc(64px * var(--control-scale, 1)); border-radius: 50%; }
 .pad-btn.b { grid-column: 1; grid-row: 1; } .pad-btn.a { grid-column: 2; grid-row: 1; }
-.pad-btn.select, .pad-btn.start { grid-row: 2; border-radius: 24px; padding: 0 14px; font-size: 12px; }
+.pad-btn.select, .pad-btn.start { grid-row: 2; min-height: calc(48px * var(--control-scale, 1)); border-radius: 24px; padding: 0 14px; font-size: 12px; }
 .pad-btn.select { grid-column: 1; } .pad-btn.start { grid-column: 2; }
 .pad-btn.down { background: var(--pad-down); border-color: var(--accent); }
 
@@ -81,11 +82,19 @@ button { font: inherit; color: inherit; }
   #title { display: none; }
   .stage { grid-column: 2; grid-row: 1; }
   .controls { display: contents; }
-  .dpad { grid-column: 1; grid-row: 1; align-self: center; margin: 0 12px; }
-  .buttons { grid-column: 3; grid-row: 1; align-self: center; margin: 0 12px; }
+  .dpad { grid-column: 1; grid-row: 1; align-self: center; margin: 0 12px; transform: translateY(calc(-1 * var(--control-lift, 0px))); }
+  .buttons { grid-column: 3; grid-row: 1; align-self: center; margin: 0 12px; transform: translateY(calc(-1 * var(--control-lift, 0px))); }
   #menu { right: auto; left: 50%; transform: translateX(-50%); }
 }
 
 /* A mouse and keyboard need no on-screen pad (a touch screen reports a coarse pointer). */
 @media (hover: hover) and (pointer: fine) { .controls, .dpad, .buttons { display: none; } .shell { grid-template-rows: auto minmax(0, 1fr); } }
 #toast[data-kind='warn'] { border-color: #d9a441; }
+
+/* ---- settings + library rows ---- */
+#menu .setting { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 48px; padding: 0 14px; }
+#menu .setting input[type='range'] { flex: 1; min-height: 48px; }
+#menu .setting input[type='checkbox'] { width: 24px; height: 24px; }
+#menu .recent-row { display: flex; align-items: stretch; gap: 4px; }
+#menu .recent-row > button:first-child { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#menu .recent-remove { width: auto; opacity: 0.75; font-size: 13px; }

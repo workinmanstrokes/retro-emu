@@ -12,6 +12,7 @@ import { Scheduler } from './scheduler';
 import { Session, type Notice } from './session';
 import { Stats } from './stats';
 import { createStore, watchBattery } from './storage';
+import { applySettings, loadSettings, saveSettings } from './settings';
 import { Video } from './video';
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLElementTagNameMap[K]> = {}, ...kids: (Node | string)[]): HTMLElementTagNameMap[K] {
@@ -31,7 +32,7 @@ export async function boot(root: HTMLElement): Promise<void> {
   const statsBox = el('pre', { id: 'stats', hidden: true });
   const title = el('span', { id: 'title', textContent: 'Retro Emu' });
   const openBtn = el('button', { id: 'open-rom', type: 'button', textContent: 'Open a NES game' });
-  const welcome = el('div', { id: 'welcome' }, el('p', { textContent: 'Pick a .nes file from your device to play. Games stay on this device.' }), openBtn);
+  const welcome = el('div', { id: 'welcome' }, el('p', { textContent: 'Pick a .nes file from your device to play (extract .zip files first). Games and saves stay on this device; recent games reopen from Menu without re-picking the file. Tip: use your browser menu to install Retro Emu to your home screen.' }), openBtn);
   const fatalMsg = el('p', { id: 'fatal-message' });
   const fatalReset = el('button', { type: 'button', textContent: 'Restart game' });
   const fatalOpen = el('button', { type: 'button', textContent: 'Open another ROM' });
@@ -94,6 +95,10 @@ export async function boot(root: HTMLElement): Promise<void> {
   };
 
   // ---- menu, picker, input -------------------------------------------------------------------------
+  let settings = loadSettings(localStorage);
+  applySettings(controls, settings);
+  // Ask the browser not to evict the ROM library/saves under storage pressure; refusal is fine.
+  void navigator.storage?.persist?.().catch(() => false);
   const picker = createRomPicker((name, bytes) => { void session.openRom(name, bytes); }, notify);
   openBtn.addEventListener('click', picker.open);
   const menu = createMenu({
@@ -106,6 +111,9 @@ export async function boot(root: HTMLElement): Promise<void> {
     toggleStats: () => { statsOn = !statsOn; statsBox.hidden = !statsOn; statsShownAt = 0; return statsOn; },
     debugAvailable: () => !!core.debug,
     toggleDebug: () => panel?.toggle(),
+    removeRecent: async (id) => { await store.deleteRom?.(id); },
+    settings: () => settings,
+    updateSettings: (s) => { settings = saveSettings(localStorage, s); applySettings(controls, settings); },
   });
   bar.append(menu.button);
   root.append(menu.panel);
@@ -115,7 +123,7 @@ export async function boot(root: HTMLElement): Promise<void> {
   }
   fatalReset.addEventListener('click', () => { fatal.hidden = true; session.reset(true); });
   fatalOpen.addEventListener('click', picker.open);
-  mountTouchPad(controls, hub);
+  mountTouchPad(controls, hub, () => settings.haptics);
 
   // Typing in a debug field must not press game buttons (nor have its keys swallowed).
   const typing = (e: KeyboardEvent): boolean => e.target instanceof Element && e.target.closest('input, select, textarea') !== null;

@@ -13,6 +13,8 @@ export interface Store {
   rememberRom(name: string, bytes: Uint8Array, when?: number): Promise<void>;
   recentRoms(): Promise<RecentRom[]>;
   loadRom(id: string): Promise<{ name: string; bytes: Uint8Array } | null>;
+  /** Removes a stored ROM from the library. Battery saves and save states are kept. */
+  deleteRom?(id: string): Promise<void>;
 }
 
 const BATTERY = 'battery', STATES = 'states', ROMS = 'roms';
@@ -67,6 +69,12 @@ export function createStore(idb: IDBFactory): Store & { idb: IDBFactory } {
     async recentRoms() {
       const all = await wrap((await db()).transaction(ROMS).objectStore(ROMS).getAll());
       return all.sort((a, b) => b.when - a.when).map((r) => ({ id: r.id, name: r.name, size: r.bytes.length, when: r.when }));
+    },
+
+    async deleteRom(id) {
+      const tx = (await db()).transaction(ROMS, 'readwrite');
+      tx.objectStore(ROMS).delete(id);
+      return done(tx);
     },
 
     async loadRom(id) {

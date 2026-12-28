@@ -1,7 +1,12 @@
 # Retro Emu
 
-A phone-installable web emulator, written in TypeScript. Stage 1 is the NES; SNES and Sega Genesis follow.
-You supply your own ROM files. No game ROMs or BIOS files are included or downloaded.
+A phone-installable web emulator, written in TypeScript. Stage 1 is the NES (mappers 0-4: NROM, MMC1, UxROM, CNROM, MMC3);
+SNES and Sega Genesis follow only after the NES exit gate passes. You supply your own `.nes` ROM files (extract archives
+first). No game ROMs or BIOS files are included, downloaded, or uploaded; recent games, saves, and touch-control
+settings (Menu -> Touch controls: size, opacity, raise, vibration) stay on your device.
+
+- Compatibility / known issues: `docs/COMPATIBILITY.md` (S25 phone results pending — not yet playtested on hardware)
+- S25 playtest script + NES exit criteria: `docs/S25-PLAYTEST.md`
 
 - Design: `docs/superpowers/specs/2026-12-23-retro-emu-design.md`
 - Plan: `docs/superpowers/plans/2026-12-23-nes-stage.md`

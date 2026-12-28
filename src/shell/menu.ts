@@ -1,5 +1,6 @@
 // The menu: Open ROM, Recent, Save/Load state 1-3, Reset, Stats, Debug. Plain DOM; every row is a 48 px target.
 import type { RecentRom } from './storage';
+import { DEFAULT_SETTINGS, type ControlSettings } from './settings';
 
 export interface MenuActions {
   openRom(): void;
@@ -11,6 +12,9 @@ export interface MenuActions {
   toggleStats(): boolean;
   debugAvailable(): boolean;
   toggleDebug(): void;
+  removeRecent?(id: string): Promise<void>;
+  settings?(): ControlSettings;
+  updateSettings?(s: ControlSettings): void;
 }
 
 const SLOTS = [1, 2, 3];
@@ -57,6 +61,33 @@ export function createMenu(a: MenuActions): { button: HTMLButtonElement; panel: 
   const debug = row('Debug', () => a.toggleDebug());
   const stats = row('Stats', () => { stats.setAttribute('aria-pressed', String(a.toggleStats())); }, true);
   stats.setAttribute('aria-pressed', 'false');
+  const controls = group('Touch controls');
+  if (a.settings && a.updateSettings) {
+    const slider = (label: string, min: number, max: number, step: number, get: (s: ControlSettings) => number, set: (s: ControlSettings, v: number) => void): HTMLElement => {
+      const wrap = document.createElement('label');
+      wrap.className = 'setting';
+      const input = document.createElement('input');
+      input.type = 'range'; input.min = String(min); input.max = String(max); input.step = String(step);
+      input.value = String(get(a.settings!()));
+      input.setAttribute('aria-label', label);
+      input.addEventListener('input', () => { const s = { ...a.settings!() }; set(s, Number(input.value)); a.updateSettings!(s); });
+      wrap.append(document.createTextNode(label), input);
+      return wrap;
+    };
+    const haptics = document.createElement('label');
+    haptics.className = 'setting';
+    const box = document.createElement('input');
+    box.type = 'checkbox'; box.checked = a.settings().haptics;
+    box.addEventListener('change', () => a.updateSettings!({ ...a.settings!(), haptics: box.checked }));
+    haptics.append(document.createTextNode('Vibration'), box);
+    controls.append(
+      slider('Size', 0.8, 1.4, 0.05, (s) => s.scale, (s, v) => { s.scale = v; }),
+      slider('Opacity', 0.35, 1, 0.05, (s) => s.opacity, (s, v) => { s.opacity = v; }),
+      slider('Raise from bottom', 0, 64, 4, (s) => s.lift, (s, v) => { s.lift = v; }),
+      haptics,
+      row('Reset controls', () => a.updateSettings!({ ...DEFAULT_SETTINGS }), true),
+    );
+  }
   panel.append(
     row('Open ROM', () => a.openRom()),
     recent,
@@ -65,6 +96,7 @@ export function createMenu(a: MenuActions): { button: HTMLButtonElement; panel: 
     row('Power cycle', () => a.reset(true)),
     stats,
     debug,
+    controls,
   );
 
   async function refresh(): Promise<void> {
@@ -76,7 +108,21 @@ export function createMenu(a: MenuActions): { button: HTMLButtonElement; panel: 
       p.textContent = 'No games opened yet.';
       recent.append(p);
     }
-    for (const r of list) recent.append(row(r.name, () => a.openRecent(r.id)));
+    for (const r of list) {
+      const line = document.createElement('div');
+      line.className = 'recent-row';
+      line.append(row(r.name, () => a.openRecent(r.id)));
+      if (a.removeRecent) {
+        const del = document.createElement('button');
+        del.type = 'button';
+        del.className = 'recent-remove';
+        del.textContent = 'Remove';
+        del.setAttribute('aria-label', `Remove ${r.name} from this device`);
+        del.addEventListener('click', () => { void a.removeRecent?.(r.id).then(refresh); });
+        line.append(del);
+      }
+      recent.append(line);
+    }
     debug.disabled = !a.debugAvailable();
     debug.title = debug.disabled ? 'This system has no debug panel.' : '';
   }
