@@ -1,10 +1,19 @@
 # Compatibility and known issues
 
-Status as of 2026-12-28: **the NES stage has not yet had its scripted S25 phone
+Status as of 2026-12-29: **the NES stage has not yet had its scripted S25 phone
 playtest** (see `S25-PLAYTEST.md`). Nothing below is a phone result until that
 run is recorded here with screenshots. SNES and Genesis are **gated** on the
 NES exit criteria in `S25-PLAYTEST.md` — no new system work starts before
 they pass.
+
+NES exit gate: PENDING
+
+Do not change the line above to `NES exit gate: PASSED` until every NES exit
+criterion in `S25-PLAYTEST.md` has passed on the Galaxy S25 and a dated row
+with screenshot evidence is recorded in the matrix below. Until then,
+`tests/playtest/nes-exit-gate.test.ts` fails if SNES, Genesis, or Sega code
+is added under `src/`, so expanding to a new system cannot silently jump
+ahead of the unvalidated NES touch, performance, and storage work.
 
 ## What loads today
 

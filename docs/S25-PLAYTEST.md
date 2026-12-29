@@ -28,3 +28,8 @@ never a pass.
 Clean install, reliable import, persistent library/settings/saves, stable
 audio, and touch controls that survive a fast action game — each evidenced
 by a dated row in `COMPATIBILITY.md`, not by assertion.
+
+Only after all of the above pass on hardware may the `NES exit gate: PENDING`
+line in `COMPATIBILITY.md` be changed to `NES exit gate: PASSED`.
+`tests/playtest/nes-exit-gate.test.ts` enforces this ordering: while the gate
+is pending it fails if SNES, Genesis, or Sega code appears under `src/`.
