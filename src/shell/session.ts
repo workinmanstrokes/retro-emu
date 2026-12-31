@@ -14,6 +14,8 @@ export class Session {
   private batteryUnsafe = false;
   /** Called after a game is loaded (title shown, layout chosen). */
   onLoaded?: (name: string, detail: string) => void;
+  /** Called after a save state is loaded. */
+  onStateLoaded?: (slot: number) => void;
 
   constructor(private readonly core: Core, private readonly store: Store, private readonly pace: Pace, private readonly notify: (n: Notice) => void) {}
 
@@ -95,6 +97,7 @@ export class Session {
       if (!data) return this.notify({ kind: 'error', text: `Slot ${slot} is empty.` });
       const r = this.core.loadState(data);
       if (!r.ok) return this.notify({ kind: 'error', text: r.error });
+      this.onStateLoaded?.(slot);
       this.notify({ kind: 'info', text: `Loaded slot ${slot}.` });
     } catch (e) {
       this.notify({ kind: 'error', text: `Couldn't load: ${e instanceof Error ? e.message : String(e)}` });
