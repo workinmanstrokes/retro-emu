@@ -93,6 +93,9 @@ export async function boot(root: HTMLElement): Promise<void> {
     stats.begin(now(), audio.underruns()); // the pass-bar numbers count from the game's start
     video.draw(core.frame());
   };
+  session.onStateLoaded = () => {
+    if (!fatal.hidden) { fatal.hidden = true; document.body.dataset.state = 'playing'; }
+  };
 
   // ---- menu, picker, input -------------------------------------------------------------------------
   let settings = loadSettings(localStorage);
@@ -125,8 +128,8 @@ export async function boot(root: HTMLElement): Promise<void> {
   fatalOpen.addEventListener('click', picker.open);
   mountTouchPad(controls, hub, () => settings.haptics);
 
-  // Typing in a debug field must not press game buttons (nor have its keys swallowed).
-  const typing = (e: KeyboardEvent): boolean => e.target instanceof Element && e.target.closest('input, select, textarea') !== null;
+  // Typing in a debug field or activating a button/menu must not press game buttons (nor have its keys swallowed).
+  const typing = (e: KeyboardEvent): boolean => e.target instanceof Element && e.target.closest('input, select, textarea, button, #menu') !== null;
   addEventListener('keydown', (e) => { if (!typing(e) && !e.repeat && hub.key(e.code, true)) e.preventDefault(); });
   addEventListener('keyup', (e) => { if (!typing(e) && hub.key(e.code, false)) e.preventDefault(); });
   addEventListener('blur', () => hub.releaseAll());
@@ -137,7 +140,14 @@ export async function boot(root: HTMLElement): Promise<void> {
   for (const ev of ['pointerup', 'touchend', 'mousedown', 'keydown', 'click']) document.addEventListener(ev, unlock, { capture: true, passive: true });
 
   document.addEventListener('visibilitychange', () => scheduler.onVisibility(document.hidden));
-  watchBattery(store, () => session.battery(), document, window);
+  watchBattery(
+    store,
+    () => session.battery(),
+    document,
+    window,
+    (err) => notify({ kind: 'error', text: `Couldn't save game progress: ${err instanceof Error ? err.message : String(err)}` }),
+    30_000,
+  );
   void holdScreenAwake();
 
   (window as any).__retro = { stats: () => stats.snapshot(now()), core, scheduler, audio, debug: panel };

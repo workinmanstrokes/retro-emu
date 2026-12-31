@@ -93,17 +93,20 @@ export const loadState = (romId: number, slot: number): Promise<Uint8Array | nul
 export const recentRoms = (): Promise<RecentRom[]> => defaultStore().recentRoms();
 export const rememberRom = (name: string, bytes: Uint8Array): Promise<void> => defaultStore().rememberRom(name, bytes);
 
-/** Writes the cartridge RAM the moment the page is hidden or closed, so an abrupt exit loses nothing. */
+/** Writes the cartridge RAM the moment the page is hidden or closed, and periodically when requested, so an abrupt exit loses nothing. */
 export function watchBattery(
   store: Pick<Store, 'saveBattery'>,
   current: () => { id: number; ram: Uint8Array | null } | null,
   doc: EventTarget & { visibilityState?: string },
   win: EventTarget,
+  onError?: (err: unknown) => void,
+  intervalMs?: number,
 ): void {
   const flush = (): void => {
     const c = current();
-    if (c?.ram) void store.saveBattery(c.id, c.ram).catch(() => {});
+    if (c?.ram) void store.saveBattery(c.id, c.ram).catch((err) => onError?.(err));
   };
   doc.addEventListener('visibilitychange', () => { if (doc.visibilityState === 'hidden') flush(); });
   win.addEventListener('pagehide', flush);
+  if (intervalMs && intervalMs > 0) setInterval(flush, intervalMs);
 }
